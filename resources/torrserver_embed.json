@@ -1,14 +1,14 @@
 {
-  "version": "MatriX.152-2",
-  "base_url": "https://github.com/Sam-Max/torrserver-embed/releases/download/MatriX.152-2/",
+  "version": "MatriX.152-3",
+  "base_url": "https://github.com/Sam-Max/torrserver-embed/releases/download/MatriX.152-3/",
   "files": {
     "android_arm": {
       "name": "libtorrserver-android-arm.so",
-      "sha256": "bc37d738a36f7672f59c95de290adb8f50189e6974ede36424e6f20943172b85"
+      "sha256": "1d3679ba1cf2faaaf379199f6721ce07651f45cf5197f54185ee15b1d298dbed"
     },
     "android_arm64": {
       "name": "libtorrserver-android-arm64.so",
-      "sha256": "4bcc54ac4ff2b4f9386a5b49d4e0772d3df68307f1304e71bbec707afd685332"
+      "sha256": "c9aa21d36323af9da006c00ca506b1840ac7513842667e00766381325e2059df"
     }
   }
 }
