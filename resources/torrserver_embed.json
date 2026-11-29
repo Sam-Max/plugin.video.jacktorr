@@ -13,6 +13,8 @@
     "linux_x64": {
       "name": "TorrServer-linux-amd64",
       "bundle_name": "TorrServer",
+      "url": "https://github.com/YouROK/TorrServer/releases/download/MatriX.152/TorrServer-linux-amd64",
+      "size": 63836320,
       "sha256": "0bb8209079ce8a4babe0ff07f3b92cea01bfe93c8741ecdc1b62d6e250e457bb"
     }
   }

@@ -1,6 +1,9 @@
 import hashlib
 import subprocess
 from pathlib import Path
+from unittest.mock import MagicMock
+
+import requests
 
 import pytest
 
@@ -14,11 +17,15 @@ def backend(tmp_path, monkeypatch):
     addon = tmp_path / "addon"
     binary = addon / "resources/bin/linux_x64/TorrServer"
     binary.parent.mkdir(parents=True)
-    binary.write_bytes(b"verified executable")
+    payload = b"verified executable"
+    binary.write_bytes(payload)
     monkeypatch.setattr(kodi, "ADDON_PATH", str(addon))
     monkeypatch.setattr(linux, "load_manifest", lambda: {"files": {"linux_x64": {
-        "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "url": "https://example.invalid/releases/v1/TorrServer-linux-amd64",
+        "size": len(payload),
     }}})
+    monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("unexpected network request"))
     data = tmp_path / "data" / "torrserver"
     server = linux.LinuxTorrServer(5665, str(data), str(data.parent / "server.log"))
     monkeypatch.setattr(server, "_port_occupied", lambda: False)
@@ -86,6 +93,70 @@ def test_rejects_bad_asset_or_occupied_port_without_spawning(backend, monkeypatc
     assert not server.start()
     assert not server.started_by_us
     server.stop()
+
+
+def _network(monkeypatch, chunks):
+    response = MagicMock()
+    response.iter_content.return_value = chunks
+    http = MagicMock()
+    http.return_value.__enter__.return_value = response
+    monkeypatch.setattr(requests, "get", http)
+    return http, response
+
+
+def test_generic_zip_downloads_pinned_binary_and_reuses_it_offline(backend, monkeypatch):
+    server, bundled, linux = backend
+    payload = bundled.read_bytes()
+    bundled.unlink()
+    http, response = _network(monkeypatch, [payload[:4], payload[4:]])
+    child = MagicMock()
+    child.poll.return_value = None
+    spawn = MagicMock(return_value=child)
+    monkeypatch.setattr(linux.subprocess, "Popen", spawn)
+
+    monkeypatch.setattr(kodi, "notification", lambda message: pytest.fail(message))
+    assert server.start()
+    server.stop()
+    assert server.start()
+    server.stop()
+    assert spawn.call_count == 2
+    installed = Path(spawn.call_args.args[0][4])
+    assert installed.read_bytes() == payload
+    assert installed.stat().st_mode & 0o777 == 0o700
+    http.assert_called_once_with("https://example.invalid/releases/v1/TorrServer-linux-amd64",
+                                 stream=True, timeout=(5, 5))
+    response.raise_for_status.assert_called_once_with()
+    assert list(installed.parent.iterdir()) == [installed]
+
+
+@pytest.mark.parametrize("failure", ["bad_hash", "oversize", "aborted"])
+def test_failed_download_does_not_replace_or_run_cached_file(backend, monkeypatch, failure):
+    server, bundled, linux = backend
+    payload = bundled.read_bytes()
+    bundled.unlink()
+    target = Path(server.data_dir) / "TorrServer"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"older version")
+    notes = []
+    monkeypatch.setattr(kodi, "notification", notes.append)
+    abort = False
+    monkeypatch.setattr(server, "_abort_requested", lambda: abort)
+
+    def chunks():
+        nonlocal abort
+        if failure == "aborted":
+            abort = True
+        yield {"bad_hash": b"!" * len(payload), "oversize": payload + b"!",
+               "aborted": payload}[failure]
+
+    http, _ = _network(monkeypatch, chunks())
+    monkeypatch.setattr(linux.subprocess, "Popen", lambda *a, **k: pytest.fail("spawned"))
+    assert not server.start()
+    assert not server.started_by_us
+    http.assert_called_once()
+    assert target.read_bytes() == b"older version"
+    assert list(target.parent.iterdir()) == [target]
+    assert len(notes) == (0 if failure == "aborted" else 1)
 
 
 def test_timeout_terminates_and_reaps_process(backend, monkeypatch):

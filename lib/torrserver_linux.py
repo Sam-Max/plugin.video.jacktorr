@@ -1,4 +1,4 @@
-"""Launch the pinned, bundled TorrServer executable on Linux x86-64."""
+"""Launch the pinned TorrServer executable on Linux x86-64."""
 import logging
 import os
 import shutil
@@ -12,6 +12,7 @@ from lib.torrserver_embed import _sha256, load_manifest, socket_echo_ok
 
 BINARY = "TorrServer"
 LOOPBACK = "127.0.0.1"
+DOWNLOAD_DEADLINE = 120
 
 
 class LinuxTorrServer:
@@ -40,17 +41,49 @@ class LinuxTorrServer:
     def _echo_ok(self):
         return socket_echo_ok(self.port, timeout=0.5)
 
+    def _download(self, entry, out):
+        import requests
+
+        size = entry["size"]
+        received = 0
+        deadline = time.monotonic() + DOWNLOAD_DEADLINE
+        with requests.get(entry["url"], stream=True, timeout=(5, 5)) as response:
+            response.raise_for_status()
+            for chunk in response.iter_content(chunk_size=256 * 1024):
+                if self._abort_requested():
+                    raise InterruptedError("Linux TorrServer download aborted")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Linux TorrServer download timed out")
+                received += len(chunk)
+                if received > size:
+                    raise ValueError("Linux TorrServer download exceeds the pinned size")
+                out.write(chunk)
+        if received != size:
+            raise ValueError("Linux TorrServer download does not match the pinned size")
+
     def _install(self):
         source = os.path.join(kodi.ADDON_PATH, "resources", "bin", "linux_x64", BINARY)
-        expected = load_manifest()["files"]["linux_x64"]["sha256"]
+        entry = load_manifest()["files"]["linux_x64"]
+        expected = entry["sha256"]
+        if not expected:
+            raise ValueError("no pinned SHA-256 for Linux TorrServer")
         target = os.path.join(self.data_dir, BINARY)
+        bundled = os.path.isfile(source)
+        if not bundled and os.path.isfile(target) and _sha256(target) == expected:
+            return target
         os.makedirs(self.data_dir, exist_ok=True)
         fd, temp = tempfile.mkstemp(prefix=".torrserver-", dir=self.data_dir)
         try:
-            with os.fdopen(fd, "wb") as out, open(source, "rb") as payload:
-                shutil.copyfileobj(payload, out)
-            if not expected or _sha256(temp) != expected:
-                raise ValueError("bundled Linux TorrServer failed SHA-256 verification")
+            with os.fdopen(fd, "wb") as out:
+                if bundled:
+                    with open(source, "rb") as payload:
+                        shutil.copyfileobj(payload, out)
+                else:
+                    self._download(entry, out)
+            if self._abort_requested():
+                raise InterruptedError("Linux TorrServer install aborted")
+            if _sha256(temp) != expected:
+                raise ValueError("Linux TorrServer failed SHA-256 verification")
             os.chmod(temp, 0o700)
             os.replace(temp, target)
         finally:
