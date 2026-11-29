@@ -515,8 +515,9 @@ class _FakeEmbedded:
     instances = []
     start_result = True
 
-    def __init__(self, port, data_dir, log_path, **_kwargs):
+    def __init__(self, port, data_dir, log_path, **kwargs):
         self.port = port
+        self.listen_ip = kwargs.get("listen_ip")
         self.data_dir = data_dir
         self.log_path = log_path
         self.calls = []
@@ -539,7 +540,11 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     _FakeEmbedded.instances = []
     _FakeEmbedded.start_result = True
     _FakeEmbedded.started_by_us_on_failure = False
-    state = {"active": active, "enabled": enabled, "supported": supported, "port": port}
+    state = {
+        "active": active, "enabled": enabled, "supported": supported,
+        "port": port, "lan": False,
+    }
+    monkeypatch.setattr(service, "builtin_torrserver_lan_enabled", lambda: state["lan"])
     monkeypatch.setattr(service, "EmbeddedTorrServer", _FakeEmbedded)
     monkeypatch.setattr(service, "builtin_torrserver_active", lambda: state["active"])
     monkeypatch.setattr(service, "builtin_torrserver_enabled", lambda: state["enabled"])
@@ -551,7 +556,6 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     monitor = _monitor()
     monitor._lock = threading.Lock()
     monitor._enabled = None
-    monitor._log_path = "/data/torrserver.log"
     monitor.abortRequested = lambda: False
     monitor._update_daemon_settings = MagicMock(return_value=True)
     return monitor, state
@@ -593,7 +597,8 @@ def test_start_runs_embedded_server_and_stops_after_abort(monkeypatch):
     server = _FakeEmbedded.instances[0]
     assert server.port == 8090
     assert server.data_dir == service.os.path.join(service.kodi.ADDON_DATA, "torrserver")
-    assert server.log_path == "/data/torrserver.log"
+    assert server.log_path == service.os.path.join(
+        service.kodi.ADDON_DATA, "torrserver.log")
     assert server.calls == ["start", "stop"]
     assert order == ["sync", "wait"]
 
@@ -684,6 +689,52 @@ def test_port_change_restarts_embedded_server_on_new_port(monkeypatch):
     assert second.calls == ["start"]
 
 
+def test_embedded_server_listens_on_loopback_by_default(monkeypatch):
+    monitor, _state = _embedded_monitor(monkeypatch)
+    monitor.onSettingsChanged()
+
+    assert [s.listen_ip for s in _FakeEmbedded.instances] == ["127.0.0.1"]
+
+
+def test_embedded_server_listens_on_all_interfaces_when_lan_enabled(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch)
+    state["lan"] = True
+    monitor.onSettingsChanged()
+
+    assert [s.listen_ip for s in _FakeEmbedded.instances] == ["0.0.0.0"]
+
+
+def test_lan_toggle_restarts_embedded_server_with_new_listen_ip(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch)
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+
+    state["lan"] = True
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+    first, second = _FakeEmbedded.instances
+    assert first.calls == ["start", "stop"]
+    assert (second.listen_ip, second.port, second.calls) == ("0.0.0.0", 8090, ["start"])
+
+    state["lan"] = False
+    monitor.onSettingsChanged()
+    second, third = _FakeEmbedded.instances[1:]
+    assert second.calls == ["start", "stop"]
+    assert (third.listen_ip, third.calls) == ("127.0.0.1", ["start"])
+
+
+def test_lan_toggle_clears_failed_start_latch(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch)
+    _FakeEmbedded.start_result = False
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+    assert len(_FakeEmbedded.instances) == 1
+
+    state["lan"] = True
+    monitor.onSettingsChanged()
+    assert [s.listen_ip for s in _FakeEmbedded.instances] == ["127.0.0.1", "0.0.0.0"]
+
+
 def test_embedded_start_failure_does_not_raise_and_sync_continues(monkeypatch):
     monitor, _state = _embedded_monitor(monkeypatch)
     _FakeEmbedded.start_result = False
@@ -749,3 +800,82 @@ def test_embedded_server_receives_abort_requested(monkeypatch):
     monitor.onSettingsChanged()
 
     assert captured["abort_requested"] == monitor.abortRequested
+
+
+def test_run_without_arguments_still_works(monkeypatch):
+    calls = []
+    monkeypatch.setattr(service.kodi, "set_logger", lambda: None)
+    monkeypatch.setattr(service, "migrate_builtin_torrserver", lambda: None)
+    monkeypatch.setattr(service, "handle_first_run", lambda: None)
+    monkeypatch.setattr(
+        service, "DaemonMonitor",
+        lambda: types.SimpleNamespace(start=lambda: calls.append("start")))
+
+    service.run()
+
+    assert calls == ["start"]
+
+
+def test_run_hands_the_early_server_to_the_monitor(monkeypatch):
+    adopted = []
+    early = object()
+    monkeypatch.setattr(service.kodi, "set_logger", lambda: None)
+    monkeypatch.setattr(service, "migrate_builtin_torrserver", lambda: None)
+    monkeypatch.setattr(service, "handle_first_run", lambda: None)
+    monkeypatch.setattr(
+        service, "DaemonMonitor",
+        lambda: types.SimpleNamespace(
+            adopt_embedded=adopted.append, start=lambda: adopted.append("start")))
+
+    service.run(early=early)
+
+    assert adopted == [early, "start"]
+
+
+def _adopted(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch)
+    early = _FakeEmbedded(8090, "d", "l", listen_ip="127.0.0.1")
+    early.started_by_us = True
+    _FakeEmbedded.instances = []
+    monitor.adopt_embedded(early)
+    return monitor, state, early
+
+
+def test_adopted_early_server_is_not_started_twice_and_stops_on_abort(monkeypatch):
+    monitor, _state, early = _adopted(monkeypatch)
+    monitor.waitForAbort = MagicMock()
+
+    monitor.start()
+
+    assert _FakeEmbedded.instances == []
+    assert early.calls == ["stop"]
+
+
+def test_adopted_early_server_restarts_on_port_change(monkeypatch):
+    monitor, state, early = _adopted(monkeypatch)
+    state["port"] = 9000
+
+    monitor.onSettingsChanged()
+
+    assert early.calls == ["stop"]
+    assert [s.port for s in _FakeEmbedded.instances] == [9000]
+
+
+def test_adopted_early_server_restarts_on_lan_change(monkeypatch):
+    monitor, state, early = _adopted(monkeypatch)
+    state["lan"] = True
+
+    monitor.onSettingsChanged()
+
+    assert early.calls == ["stop"]
+    assert [s.listen_ip for s in _FakeEmbedded.instances] == ["0.0.0.0"]
+
+
+def test_adopted_early_server_stops_when_builtin_is_toggled_off(monkeypatch):
+    monitor, state, early = _adopted(monkeypatch)
+    state["active"] = False
+
+    monitor.onSettingsChanged()
+
+    assert early.calls == ["stop"]
+    assert _FakeEmbedded.instances == []

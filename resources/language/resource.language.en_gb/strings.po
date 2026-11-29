@@ -443,3 +443,7 @@ msgstr "No results"
 msgctxt "#30272"
 msgid "Use built-in TorrServer (Android)"
 msgstr "Use built-in TorrServer (Android)"
+
+msgctxt "#30273"
+msgid "Allow access from other devices (LAN)"
+msgstr "Allow access from other devices (LAN)"

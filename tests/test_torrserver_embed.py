@@ -75,18 +75,26 @@ class FakeHttp:
 class Lib:
     """Fake ctypes library; TSStart makes the fake server answer /echo."""
 
-    def __init__(self, http=None, start_result=b"", ready=True):
+    def __init__(self, http=None, start_result=b"", ready=True, legacy=False):
         self.http = http
         self.start_result = start_result
         self.ready = ready
         self.calls = []
         # Lambdas accept the argtypes/restype attributes ctypes users set.
         self.TSStart = lambda *a: self._start(*a)
+        if not legacy:
+            self.TSStartAddr = lambda *a: self._start_addr(*a)
         self.TSStop = lambda: self._stop()
         self.TSIsRunning = lambda: 1
 
     def _start(self, *args):
         self.calls.append(("start",) + args)
+        if self.http is not None and self.ready and not self.start_result:
+            self.http.echo = True
+        return self.start_result
+
+    def _start_addr(self, *args):
+        self.calls.append(("start_addr",) + args)
         if self.http is not None and self.ready and not self.start_result:
             self.http.echo = True
         return self.start_result
@@ -146,10 +154,10 @@ def env(tmp_path, monkeypatch):
     e.http = FakeHttp(files={URL: BLOB})
     e.holder["lib"] = Lib(e.http)
 
-    def make(mf=None, http=None):
+    def make(mf=None, http=None, **kwargs):
         return te.EmbeddedTorrServer(
             8090, str(e.data), e.log, platform_key=KEY,
-            manifest=mf or manifest(), http=http or e.http)
+            manifest=mf or manifest(), http=http or e.http, **kwargs)
 
     e.make = make
     return e
@@ -171,10 +179,14 @@ def test_internal_lib_dir_example(monkeypatch):
 def test_load_manifest_reads_shipped_file():
     path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "resources", "torrserver_embed.json")
     m = te.load_manifest(path)
-    assert m["version"] == "MatriX.152-1"
-    assert m["base_url"].startswith("https://github.com/Sam-Max/torrserver-embed/releases/download/")
+    assert m["version"].startswith("MatriX.")
+    assert m["base_url"] == (
+        "https://github.com/Sam-Max/torrserver-embed/releases/download/%s/" % m["version"])
     assert set(m["files"]) == {"android_arm", "android_arm64"}
     assert m["files"]["android_arm"]["name"] == "libtorrserver-android-arm.so"
+    for entry in m["files"].values():
+        assert len(entry["sha256"]) == 64
+        int(entry["sha256"], 16)  # pinned, lowercase hex SHA256
 
 
 def test_load_manifest_default_path(env):
@@ -211,7 +223,8 @@ def test_download_verified_installed_and_started(env):
     assert env.http.downloads == [URL]
     assert env.internal.read_bytes() == BLOB
     assert os.access(str(env.internal), os.X_OK)
-    assert env.holder["lib"].calls[0] == ("start", 8090, str(env.data).encode(), env.log.encode())
+    assert env.holder["lib"].calls[0] == (
+        "start_addr", 8090, str(env.data).encode(), env.log.encode(), b"127.0.0.1")
     assert env.data.is_dir()
     assert env.notes == []
     assert [p.name for p in env.tmp.glob("profile/*.tmp")] == []
@@ -420,3 +433,217 @@ def test_cached_copy_refused_when_pinned_hash_empty(env):
     assert env.http.downloads == []
     assert env.cdll_calls == []
     assert len(env.notes) == 1
+
+
+def test_listen_ip_is_passed_through_to_tsstartaddr(env):
+    bundle(env)
+    s = env.make(listen_ip="0.0.0.0")
+    assert s.start() is True
+    assert env.holder["lib"].calls[0] == (
+        "start_addr", 8090, str(env.data).encode(), env.log.encode(), b"0.0.0.0")
+    assert env.notes == []
+
+
+def test_old_library_loopback_falls_back_to_tsstart(env):
+    bundle(env)
+    env.holder["lib"] = Lib(env.http, legacy=True)
+    s = env.make()
+    assert s.start() is True
+    assert env.holder["lib"].calls[0] == (
+        "start", 8090, str(env.data).encode(), env.log.encode())
+    assert s.started_by_us is True
+    assert env.notes == []
+
+
+def test_old_library_refuses_lan_listen_ip(env):
+    bundle(env)
+    env.holder["lib"] = Lib(env.http, legacy=True)
+    s = env.make(listen_ip="0.0.0.0")
+    assert s.start() is False
+    assert env.holder["lib"].calls == []
+    assert s.started_by_us is False
+    assert len(env.notes) == 1
+    assert env.http.echo is False
+
+
+# -- S10: hash only when the library changes ---------------------------------
+@pytest.fixture
+def hashes(monkeypatch):
+    calls = []
+    orig = te._sha256
+
+    def counting(path):
+        calls.append(path)
+        return orig(path)
+
+    monkeypatch.setattr(te, "_sha256", counting)
+    return calls
+
+
+def _stamp(env):
+    return json.loads(open(str(env.internal) + ".stamp").read())
+
+
+def _restart(env):
+    env.http.echo = False
+    env.holder["lib"] = Lib(env.http)
+    te._LOADED.clear()
+    env.cdll_calls[:] = []
+
+
+def test_second_boot_with_bundled_library_hashes_nothing(env, hashes):
+    bundle(env)
+    assert env.make().start() is True
+    stamp = _stamp(env)
+    assert stamp["sha256"] == sha(BLOB)
+    assert stamp["size"] == len(BLOB)
+    assert stamp["mtime_ns"] == os.stat(str(env.internal)).st_mtime_ns
+    bundled = str(env.addon / "resources" / "bin" / KEY / "libtorrserver.so")
+    assert stamp["source"] == {
+        "path": bundled, "size": len(BLOB),
+        "mtime_ns": os.stat(bundled).st_mtime_ns}
+    _restart(env)
+    del hashes[:]
+    assert env.make().start() is True
+    assert hashes == []
+    assert env.cdll_calls == [str(env.internal)]
+    assert env.notes == []
+
+
+def test_changed_bundled_library_is_rehashed_and_reinstalled(env, hashes, monkeypatch):
+    bundle(env)
+    assert env.make().start() is True
+    new = b"new-shared-object-bytes"
+    path = env.addon / "resources" / "bin" / KEY / "libtorrserver.so"
+    path.write_bytes(new)
+    os.utime(str(path), (12345, 12345))
+    _restart(env)
+    del hashes[:]
+    seen = []
+    orig = te.ctypes.CDLL
+    monkeypatch.setattr(te.ctypes, "CDLL", lambda p: (seen.append(open(p, "rb").read()), orig(p))[1])
+    assert env.make().start() is True
+    assert hashes
+    assert seen == [new]
+    assert env.internal.read_bytes() == new
+    stamp = _stamp(env)
+    assert stamp["sha256"] == sha(new)
+    assert stamp["source"]["mtime_ns"] == 12345 * 10 ** 9
+
+
+def test_tampered_installed_copy_is_rehashed_and_replaced(env, hashes, monkeypatch):
+    bundle(env)
+    assert env.make().start() is True
+    env.internal.write_bytes(b"tampered!!")  # size differs from the stamp
+    _restart(env)
+    del hashes[:]
+    seen = []
+    orig = te.ctypes.CDLL
+    monkeypatch.setattr(te.ctypes, "CDLL", lambda p: (seen.append(open(p, "rb").read()), orig(p))[1])
+    assert env.make().start() is True
+    assert hashes
+    assert seen == [BLOB]
+    assert _stamp(env)["sha256"] == sha(BLOB)
+
+
+def test_same_size_tamper_with_new_mtime_is_rehashed(env, hashes):
+    bundle(env)
+    assert env.make().start() is True
+    env.internal.write_bytes(b"x" * len(BLOB))
+    os.utime(str(env.internal), ns=(1, 1))
+    _restart(env)
+    del hashes[:]
+    assert env.make().start() is True
+    assert hashes
+    assert env.internal.read_bytes() == BLOB
+
+
+def test_corrupt_stamp_falls_back_to_hashing_and_is_rewritten(env, hashes):
+    bundle(env)
+    assert env.make().start() is True
+    open(str(env.internal) + ".stamp", "w").write("{not json")
+    _restart(env)
+    del hashes[:]
+    assert env.make().start() is True
+    assert hashes
+    assert _stamp(env)["sha256"] == sha(BLOB)
+    assert env.notes == []
+
+
+def test_cached_copy_with_matching_stamp_hashes_nothing(env, hashes):
+    assert env.make().start() is True  # download installs + stamps
+    assert env.http.downloads == [URL]
+    _restart(env)
+    del hashes[:]
+    env.http.downloads[:] = []
+    assert env.make().start() is True
+    assert hashes == []
+    assert env.http.downloads == []
+    assert env.cdll_calls == [str(env.internal)]
+
+
+def test_cached_copy_tampered_after_stamp_is_redownloaded(env, hashes, monkeypatch):
+    assert env.make().start() is True
+    env.internal.write_bytes(b"evil" * 3)
+    _restart(env)
+    del hashes[:]
+    env.http.downloads[:] = []
+    seen = []
+    orig = te.ctypes.CDLL
+    monkeypatch.setattr(te.ctypes, "CDLL", lambda p: (seen.append(open(p, "rb").read()), orig(p))[1])
+    assert env.make().start() is True
+    assert hashes
+    assert env.http.downloads == [URL]
+    assert seen == [BLOB]
+
+
+def test_bundled_library_skips_cached_installed_check(env, hashes, monkeypatch):
+    bundle(env)
+    env.internal.parent.mkdir(parents=True)
+    env.internal.write_bytes(BLOB)
+
+    def boom(self):
+        raise AssertionError("_cached_installed must not run with a bundled library")
+
+    monkeypatch.setattr(te.EmbeddedTorrServer, "_cached_installed", boom)
+    assert env.make().start() is True
+    # Bundled hashed once; installed copy hashed once (no stamp yet); no third hash.
+    assert len(hashes) == 2
+    assert str(env.internal) in hashes
+
+
+def test_copy_that_differs_from_verified_hash_is_never_stamped_or_loaded(env, monkeypatch):
+    # The hash is taken before copying: a copy that does not match it (a
+    # truncated copy or a swapped source) must be rejected, not stamped.
+    bundle(env)
+
+    def bad_copy(src, dst):
+        with open(dst, "wb") as f:
+            f.write(b"tampered during copy")
+
+    monkeypatch.setattr(te.shutil, "copyfile", bad_copy)
+    assert env.make().start() is False
+    assert len(env.notes) == 1
+    assert not env.internal.exists()
+    assert not os.path.exists(str(env.internal) + ".stamp")
+    assert not os.path.exists(str(env.internal) + ".tmp")
+    assert env.cdll_calls == []
+
+
+def test_swap_while_hashing_does_not_stamp_the_new_file(env, monkeypatch):
+    # The stat recorded in the stamp must describe the bytes that were
+    # hashed, so a file replaced mid-hash is not vouched for.
+    env.internal.parent.mkdir(parents=True)
+    env.internal.write_bytes(BLOB)
+    orig = te._sha256
+
+    def swapping(path):
+        digest = orig(path)
+        with open(path, "wb") as f:
+            f.write(b"replaced while hashing, different size")
+        return digest
+
+    monkeypatch.setattr(te, "_sha256", swapping)
+    assert te._installed_sha(str(env.internal)) == sha(BLOB)
+    stamp = te._read_stamp(str(env.internal))
+    assert not te._stamp_matches_dest(stamp, str(env.internal))

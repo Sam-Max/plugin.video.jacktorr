@@ -114,6 +114,41 @@ def test_connection_fields_are_disabled_while_builtin_is_true():
         assert settings_[ids.index(kept)].get("enable") is None
 
 
+def test_lan_setting_follows_builtin_and_defaults_to_false():
+    settings_ = _connection_category().findall("setting")
+    ids = [s.get("id") for s in settings_]
+    lan = settings_[ids.index("builtin_torrserver") + 1]
+
+    assert lan.get("id") == "builtin_torrserver_lan"
+    assert lan.get("type") == "bool"
+    assert lan.get("default") == "false"
+    assert lan.get("enable") == "eq(-1,true)"
+
+
+def test_lan_label_exists_in_every_language_file():
+    label = next(
+        s for s in _connection_category().findall("setting")
+        if s.get("id") == "builtin_torrserver_lan"
+    ).get("label")
+    files = sorted(LANGUAGE_DIR.glob("*/strings.po"))
+
+    assert len(files) == 6
+    for po in files:
+        assert 'msgctxt "#%s"' % label in po.read_text(encoding="utf-8"), po
+    en = (LANGUAGE_DIR / "resource.language.en_gb" / "strings.po").read_text(
+        encoding="utf-8"
+    )
+    assert re.search(
+        r'msgctxt "#%s"\nmsgid "Allow access from other devices \(LAN\)"' % label, en
+    )
+
+
+@pytest.mark.parametrize("raw, expected", [("true", True), ("false", False), ("", False)])
+def test_lan_enabled_reads_the_setting(monkeypatch, raw, expected):
+    monkeypatch.setattr(kodi, "get_setting", lambda key: raw if key == "builtin_torrserver_lan" else "")
+    assert settings.builtin_torrserver_lan_enabled() is expected
+
+
 def test_migration_flag_is_hidden_and_defaults_false():
     root = ElementTree.parse(SETTINGS_XML).getroot()
     hidden = next(c for c in root.findall("category") if c.get("label") == "30089")
