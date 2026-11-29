@@ -2,6 +2,16 @@
 
 All notable changes to JackTorr are documented in this file.
 
+## Unreleased
+
+### Added
+- Built-in TorrServer on Android arm and arm64, on by default: JackTorr starts TorrServer inside Kodi, so no separate install is needed. The library is bundled in the per-architecture zips or downloaded once and checked against a pinned SHA256.
+- An already running local TorrServer on the configured port is reused instead.
+- `scripts/build_zips.py` to build the plain and per-architecture addon zips.
+
+### Changed
+- Installs with a non-local server address keep using it: the built-in server is switched off once for them.
+
 ## 1.3.0
 
 ### Added
