@@ -7,6 +7,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import requests
+import xbmcgui
 from lib.torrserver.api import TorrServer, TorrServerError
 from lib.torrserver.display_metadata import (
     delete_display_metadata,
@@ -98,6 +99,21 @@ class CanceledError(PlayError):
         handle_player_stop(self._info_hash, self._name)
 
 
+def _mark_resolution_failed():
+    # Signal the caller (via the plugin URL's resolution_token) that playback
+    # failed or was cancelled before it started. Never masks the original error.
+    try:
+        tokens = plugin.args.get("resolution_token")
+        token = tokens[0] if tokens else None
+        if not token:
+            return
+        xbmcgui.Window(10000).setProperty(
+            "plugin.video.jacktorr.resolution_status." + token, "failed"
+        )
+    except Exception:
+        logging.exception("Could not report failed resolution")
+
+
 def check_playable(func):
     def wrapper(*args, **kwargs):
         try:
@@ -105,6 +121,7 @@ def check_playable(func):
         except Exception as e:
             if not getattr(e, "%_checked", False):
                 setResolvedUrl(plugin.handle, False, ListItem())
+                _mark_resolution_failed()
                 if isinstance(e, PlayError):
                     logging.debug(e)
                     e.handle()
