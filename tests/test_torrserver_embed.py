@@ -610,3 +610,40 @@ def test_bundled_library_skips_cached_installed_check(env, hashes, monkeypatch):
     # Bundled hashed once; installed copy hashed once (no stamp yet); no third hash.
     assert len(hashes) == 2
     assert str(env.internal) in hashes
+
+
+def test_copy_that_differs_from_verified_hash_is_never_stamped_or_loaded(env, monkeypatch):
+    # The hash is taken before copying: a copy that does not match it (a
+    # truncated copy or a swapped source) must be rejected, not stamped.
+    bundle(env)
+
+    def bad_copy(src, dst):
+        with open(dst, "wb") as f:
+            f.write(b"tampered during copy")
+
+    monkeypatch.setattr(te.shutil, "copyfile", bad_copy)
+    assert env.make().start() is False
+    assert len(env.notes) == 1
+    assert not env.internal.exists()
+    assert not os.path.exists(str(env.internal) + ".stamp")
+    assert not os.path.exists(str(env.internal) + ".tmp")
+    assert env.cdll_calls == []
+
+
+def test_swap_while_hashing_does_not_stamp_the_new_file(env, monkeypatch):
+    # The stat recorded in the stamp must describe the bytes that were
+    # hashed, so a file replaced mid-hash is not vouched for.
+    env.internal.parent.mkdir(parents=True)
+    env.internal.write_bytes(BLOB)
+    orig = te._sha256
+
+    def swapping(path):
+        digest = orig(path)
+        with open(path, "wb") as f:
+            f.write(b"replaced while hashing, different size")
+        return digest
+
+    monkeypatch.setattr(te, "_sha256", swapping)
+    assert te._installed_sha(str(env.internal)) == sha(BLOB)
+    stamp = te._read_stamp(str(env.internal))
+    assert not te._stamp_matches_dest(stamp, str(env.internal))

@@ -71,10 +71,11 @@ def _read_stamp(dest):
     return None
 
 
-def _write_stamp(dest, digest, source=None):
-    """Record the installed copy (stat taken now) and optionally its source."""
+def _write_stamp(dest, digest, source=None, ident=None):
+    """Record the installed copy and optionally its source. ident is the
+    stat taken before hashing, so the stamp describes the hashed bytes."""
     try:
-        stamp = dict(_stat_id(dest), sha256=digest)
+        stamp = dict(ident or _stat_id(dest), sha256=digest)
         if source:
             stamp["source"] = dict(_stat_id(source), path=source)
         tmp = _stamp_path(dest) + ".tmp"
@@ -99,8 +100,10 @@ def _installed_sha(dest):
     stamp = _read_stamp(dest)
     if _stamp_matches_dest(stamp, dest):
         return stamp["sha256"]
+    ident = _stat_id(dest)
     digest = _sha256(dest)
-    _write_stamp(dest, digest)
+    if _stat_id(dest) == ident:
+        _write_stamp(dest, digest, ident=ident)
     return digest
 
 
@@ -233,6 +236,11 @@ class EmbeddedTorrServer(object):
             os.makedirs(dest_dir, exist_ok=True)
             tmp = dest + ".tmp"
             shutil.copyfile(source, tmp)
+            # The digest was taken before copying: verify the copy itself so
+            # a truncated or swapped copy is never stamped as trusted.
+            if _sha256(tmp) != digest:
+                os.remove(tmp)
+                raise IOError("copied library does not match its verified SHA256")
             os.chmod(tmp, 0o755)
             os.replace(tmp, dest)
             _write_stamp(dest, digest, stamp_source)
