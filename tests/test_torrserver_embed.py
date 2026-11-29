@@ -1,0 +1,323 @@
+import hashlib
+import json
+import os
+import sys
+import types
+from unittest import mock
+from unittest.mock import MagicMock
+
+import pytest
+
+
+class _Addon:
+    def getAddonInfo(self, key):
+        return {"name": "JackTorr", "id": "plugin.video.jacktorr", "path": ".",
+                "icon": "", "profile": ""}[key]
+
+    def getLocalizedString(self, string_id):
+        return str(string_id)
+
+    def getSetting(self, _setting):
+        return "0"
+
+    def setSetting(self, _setting, _value):
+        return None
+
+    def openSettings(self):
+        return None
+
+
+def _stub(name, **attrs):
+    module = types.ModuleType(name)
+    for key, value in attrs.items():
+        setattr(module, key, value)
+    sys.modules.setdefault(name, module)
+
+
+_stub("xbmc", Monitor=type("Monitor", (), {}), executebuiltin=lambda _c: None,
+      LOGFATAL=50, LOGERROR=40, LOGWARNING=30, LOGINFO=20, LOGDEBUG=10, LOGNONE=0)
+_stub("xbmcgui", Dialog=lambda: MagicMock())
+_stub("xbmcaddon", Addon=_Addon)
+_stub("xbmcvfs", translatePath=lambda path: path)
+
+from lib import kodi  # noqa: E402
+from lib import torrserver_embed as te  # noqa: E402
+
+
+class FakeResponse:
+    def __init__(self, status=200, body=b""):
+        self.status_code = status
+        self.body = body
+
+    def iter_content(self, chunk_size=1):
+        yield self.body
+
+
+class FakeHttp:
+    """Fake requests: /echo answers per `echo`, other URLs serve `files`."""
+
+    def __init__(self, echo=False, files=None):
+        self.echo = echo
+        self.files = files or {}
+        self.downloads = []
+
+    def get(self, url, **kwargs):
+        if url.endswith("/echo"):
+            if self.echo is True or (callable(self.echo) and self.echo()):
+                return FakeResponse(200)
+            raise OSError("connection refused")
+        self.downloads.append(url)
+        if url in self.files:
+            return FakeResponse(200, self.files[url])
+        return FakeResponse(404)
+
+
+class Lib:
+    """Fake ctypes library; TSStart makes the fake server answer /echo."""
+
+    def __init__(self, http=None, start_result=b"", ready=True):
+        self.http = http
+        self.start_result = start_result
+        self.ready = ready
+        self.calls = []
+        # Lambdas accept the argtypes/restype attributes ctypes users set.
+        self.TSStart = lambda *a: self._start(*a)
+        self.TSStop = lambda: self._stop()
+        self.TSIsRunning = lambda: 1
+
+    def _start(self, *args):
+        self.calls.append(("start",) + args)
+        if self.http is not None and self.ready and not self.start_result:
+            self.http.echo = True
+        return self.start_result
+
+    def _stop(self):
+        self.calls.append(("stop",))
+        return b""
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+BLOB = b"fake-shared-object"
+KEY = "android_arm"
+URL = "https://example.test/rel/lib-arm.so"
+
+
+def manifest(digest=None):
+    return {
+        "version": "t",
+        "base_url": "https://example.test/rel/",
+        "files": {KEY: {"name": "lib-arm.so", "sha256": sha(BLOB) if digest is None else digest}},
+    }
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    addon = tmp_path / "addon"
+    addon.mkdir()
+    xbmcbin = tmp_path / "files" / "apk" / "assets"
+    xbmcbin.mkdir(parents=True)
+    notes = []
+    cdll_calls = []
+    holder = {}
+
+    def fake_cdll(path):
+        cdll_calls.append(path)
+        return holder["lib"]
+
+    monkeypatch.setattr(kodi, "ADDON_PATH", str(addon))
+    monkeypatch.setattr(kodi, "translatePath", lambda p: str(xbmcbin) + "/")
+    monkeypatch.setattr(kodi, "notification", lambda msg, *a, **k: notes.append(msg))
+    monkeypatch.setattr(te.ctypes, "CDLL", fake_cdll)
+    monkeypatch.setattr(te, "_LOADED", {})
+    monkeypatch.setattr(te.time, "sleep", lambda _s: None)
+
+    class Env:
+        pass
+
+    e = Env()
+    e.addon, e.notes, e.cdll_calls, e.holder = addon, notes, cdll_calls, holder
+    e.internal = tmp_path / "files" / "jacktorr" / "libtorrserver.so"
+    e.data = tmp_path / "profile" / "torrserver"
+    e.log = str(tmp_path / "profile" / "torrserver.log")
+    e.tmp = tmp_path
+    e.http = FakeHttp(files={URL: BLOB})
+    e.holder["lib"] = Lib(e.http)
+
+    def make(mf=None, http=None):
+        return te.EmbeddedTorrServer(
+            8090, str(e.data), e.log, platform_key=KEY,
+            manifest=mf or manifest(), http=http or e.http)
+
+    e.make = make
+    return e
+
+
+def bundle(env, data=BLOB):
+    d = env.addon / "resources" / "bin" / KEY
+    d.mkdir(parents=True)
+    (d / "libtorrserver.so").write_bytes(data)
+
+
+def test_internal_lib_dir_example(monkeypatch):
+    monkeypatch.setattr(
+        kodi, "translatePath",
+        lambda p: "/data/user/0/org.xbmc.kodi/files/apk/assets/")
+    assert te.internal_lib_dir() == "/data/user/0/org.xbmc.kodi/files/jacktorr"
+
+
+def test_load_manifest_reads_shipped_file():
+    path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "resources", "torrserver_embed.json")
+    m = te.load_manifest(path)
+    assert m["version"] == "MatriX.152-1"
+    assert m["base_url"].startswith("https://github.com/Sam-Max/torrserver-embed/releases/download/")
+    assert set(m["files"]) == {"android_arm", "android_arm64"}
+    assert m["files"]["android_arm"]["name"] == "libtorrserver-android-arm.so"
+
+
+def test_load_manifest_default_path(env):
+    (env.addon / "resources").mkdir()
+    (env.addon / "resources" / "torrserver_embed.json").write_text(json.dumps({"version": "x"}))
+    assert te.load_manifest() == {"version": "x"}
+
+
+def test_reuses_running_server(env):
+    env.http.echo = True
+    bundle(env)
+    s = env.make()
+    assert s.start() is True
+    assert s.started_by_us is False
+    assert env.cdll_calls == []
+    assert not env.internal.exists()
+    s.stop()
+    assert ("stop",) not in env.holder["lib"].calls
+
+
+def test_bundled_preferred_over_download(env):
+    bundle(env)
+    s = env.make()
+    assert s.start() is True
+    assert env.http.downloads == []
+    assert env.internal.read_bytes() == BLOB
+    assert s.started_by_us is True
+    assert env.cdll_calls == [str(env.internal)]
+
+
+def test_download_verified_installed_and_started(env):
+    s = env.make()
+    assert s.start() is True
+    assert env.http.downloads == [URL]
+    assert env.internal.read_bytes() == BLOB
+    assert os.access(str(env.internal), os.X_OK)
+    assert env.holder["lib"].calls[0] == ("start", 8090, str(env.data).encode(), env.log.encode())
+    assert env.data.is_dir()
+    assert env.notes == []
+    assert [p.name for p in env.tmp.glob("profile/*.tmp")] == []
+    assert [p.name for p in env.tmp.glob("*.tmp")] == []
+
+
+def test_sha_mismatch_refused(env):
+    env.http.files[URL] = b"tampered"
+    s = env.make()
+    assert s.start() is False
+    assert len(env.notes) == 1
+    assert not env.internal.exists()
+    assert env.cdll_calls == []
+    assert list(env.tmp.glob("**/*.tmp")) == []
+
+
+def test_download_failure_refused(env):
+    env.http.files = {}
+    assert env.make().start() is False
+    assert len(env.notes) == 1
+    assert env.cdll_calls == []
+    assert list(env.tmp.glob("**/*.tmp")) == []
+
+
+@pytest.mark.parametrize("mf", [
+    manifest(""),
+    {"version": "t", "base_url": "https://example.test/rel/", "files": {}},
+])
+def test_empty_hash_or_missing_entry_refused(env, mf):
+    s = env.make(mf=mf)
+    assert s.start() is False
+    assert env.http.downloads == []
+    assert len(env.notes) == 1
+    assert env.cdll_calls == []
+    assert not env.internal.exists()
+
+
+def test_copy_skipped_when_hash_equal(env):
+    bundle(env)
+    env.internal.parent.mkdir(parents=True)
+    env.internal.write_bytes(BLOB)
+    os.utime(str(env.internal), (1, 1))
+    assert env.make().start() is True
+    assert os.stat(str(env.internal)).st_mtime == 1
+
+
+def test_copy_replaced_when_hash_differs(env):
+    bundle(env)
+    env.internal.parent.mkdir(parents=True)
+    env.internal.write_bytes(b"old")
+    assert env.make().start() is True
+    assert env.internal.read_bytes() == BLOB
+
+
+def test_library_loaded_once_across_instances(env):
+    bundle(env)
+    assert env.make().start() is True
+    env.http.echo = False
+    assert env.make().start() is True
+    assert len(env.cdll_calls) == 1
+
+
+def test_tsstart_error_fails_with_notification(env):
+    bundle(env)
+    env.holder["lib"] = Lib(env.http, start_result=b"boom")
+    s = env.make()
+    assert s.start() is False
+    assert s.started_by_us is False
+    assert len(env.notes) == 1
+
+
+def test_readiness_timeout(env):
+    bundle(env)
+    env.holder["lib"] = Lib(env.http, ready=False)
+    clock = iter(range(0, 1000, 10))
+    with mock.patch.object(te.time, "time", lambda: next(clock)):
+        s = env.make()
+        assert s.start(timeout=5) is False
+    assert len(env.notes) == 1
+    # TSStart succeeded, so the library server is ours even though it never
+    # became ready: stop() must still shut it down.
+    s.stop()
+    assert env.holder["lib"].calls[-1] == ("stop",)
+
+
+def test_stop_calls_tsstop_only_when_started_by_us(env):
+    bundle(env)
+    s = env.make()
+    assert s.start() is True
+    assert s.is_running() is True
+    s.stop()
+    assert env.holder["lib"].calls.count(("stop",)) == 1
+    s.stop()
+    assert env.holder["lib"].calls.count(("stop",)) == 1
+
+
+def test_stop_never_raises(env):
+    bundle(env)
+    s = env.make()
+    s.start()
+    env.holder["lib"].TSStop = lambda: 1 / 0
+    s.stop()
+
+
+def test_is_running_probes_echo_when_not_loaded(env):
+    s = env.make()
+    assert s.is_running() is False
+    env.http.echo = True
+    assert s.is_running() is True
