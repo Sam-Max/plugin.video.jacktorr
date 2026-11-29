@@ -464,3 +464,149 @@ def test_old_library_refuses_lan_listen_ip(env):
     assert s.started_by_us is False
     assert len(env.notes) == 1
     assert env.http.echo is False
+
+
+# -- S10: hash only when the library changes ---------------------------------
+@pytest.fixture
+def hashes(monkeypatch):
+    calls = []
+    orig = te._sha256
+
+    def counting(path):
+        calls.append(path)
+        return orig(path)
+
+    monkeypatch.setattr(te, "_sha256", counting)
+    return calls
+
+
+def _stamp(env):
+    return json.loads(open(str(env.internal) + ".stamp").read())
+
+
+def _restart(env):
+    env.http.echo = False
+    env.holder["lib"] = Lib(env.http)
+    te._LOADED.clear()
+    env.cdll_calls[:] = []
+
+
+def test_second_boot_with_bundled_library_hashes_nothing(env, hashes):
+    bundle(env)
+    assert env.make().start() is True
+    stamp = _stamp(env)
+    assert stamp["sha256"] == sha(BLOB)
+    assert stamp["size"] == len(BLOB)
+    assert stamp["mtime_ns"] == os.stat(str(env.internal)).st_mtime_ns
+    bundled = str(env.addon / "resources" / "bin" / KEY / "libtorrserver.so")
+    assert stamp["source"] == {
+        "path": bundled, "size": len(BLOB),
+        "mtime_ns": os.stat(bundled).st_mtime_ns}
+    _restart(env)
+    del hashes[:]
+    assert env.make().start() is True
+    assert hashes == []
+    assert env.cdll_calls == [str(env.internal)]
+    assert env.notes == []
+
+
+def test_changed_bundled_library_is_rehashed_and_reinstalled(env, hashes, monkeypatch):
+    bundle(env)
+    assert env.make().start() is True
+    new = b"new-shared-object-bytes"
+    path = env.addon / "resources" / "bin" / KEY / "libtorrserver.so"
+    path.write_bytes(new)
+    os.utime(str(path), (12345, 12345))
+    _restart(env)
+    del hashes[:]
+    seen = []
+    orig = te.ctypes.CDLL
+    monkeypatch.setattr(te.ctypes, "CDLL", lambda p: (seen.append(open(p, "rb").read()), orig(p))[1])
+    assert env.make().start() is True
+    assert hashes
+    assert seen == [new]
+    assert env.internal.read_bytes() == new
+    stamp = _stamp(env)
+    assert stamp["sha256"] == sha(new)
+    assert stamp["source"]["mtime_ns"] == 12345 * 10 ** 9
+
+
+def test_tampered_installed_copy_is_rehashed_and_replaced(env, hashes, monkeypatch):
+    bundle(env)
+    assert env.make().start() is True
+    env.internal.write_bytes(b"tampered!!")  # size differs from the stamp
+    _restart(env)
+    del hashes[:]
+    seen = []
+    orig = te.ctypes.CDLL
+    monkeypatch.setattr(te.ctypes, "CDLL", lambda p: (seen.append(open(p, "rb").read()), orig(p))[1])
+    assert env.make().start() is True
+    assert hashes
+    assert seen == [BLOB]
+    assert _stamp(env)["sha256"] == sha(BLOB)
+
+
+def test_same_size_tamper_with_new_mtime_is_rehashed(env, hashes):
+    bundle(env)
+    assert env.make().start() is True
+    env.internal.write_bytes(b"x" * len(BLOB))
+    os.utime(str(env.internal), ns=(1, 1))
+    _restart(env)
+    del hashes[:]
+    assert env.make().start() is True
+    assert hashes
+    assert env.internal.read_bytes() == BLOB
+
+
+def test_corrupt_stamp_falls_back_to_hashing_and_is_rewritten(env, hashes):
+    bundle(env)
+    assert env.make().start() is True
+    open(str(env.internal) + ".stamp", "w").write("{not json")
+    _restart(env)
+    del hashes[:]
+    assert env.make().start() is True
+    assert hashes
+    assert _stamp(env)["sha256"] == sha(BLOB)
+    assert env.notes == []
+
+
+def test_cached_copy_with_matching_stamp_hashes_nothing(env, hashes):
+    assert env.make().start() is True  # download installs + stamps
+    assert env.http.downloads == [URL]
+    _restart(env)
+    del hashes[:]
+    env.http.downloads[:] = []
+    assert env.make().start() is True
+    assert hashes == []
+    assert env.http.downloads == []
+    assert env.cdll_calls == [str(env.internal)]
+
+
+def test_cached_copy_tampered_after_stamp_is_redownloaded(env, hashes, monkeypatch):
+    assert env.make().start() is True
+    env.internal.write_bytes(b"evil" * 3)
+    _restart(env)
+    del hashes[:]
+    env.http.downloads[:] = []
+    seen = []
+    orig = te.ctypes.CDLL
+    monkeypatch.setattr(te.ctypes, "CDLL", lambda p: (seen.append(open(p, "rb").read()), orig(p))[1])
+    assert env.make().start() is True
+    assert hashes
+    assert env.http.downloads == [URL]
+    assert seen == [BLOB]
+
+
+def test_bundled_library_skips_cached_installed_check(env, hashes, monkeypatch):
+    bundle(env)
+    env.internal.parent.mkdir(parents=True)
+    env.internal.write_bytes(BLOB)
+
+    def boom(self):
+        raise AssertionError("_cached_installed must not run with a bundled library")
+
+    monkeypatch.setattr(te.EmbeddedTorrServer, "_cached_installed", boom)
+    assert env.make().start() is True
+    # Bundled hashed once; installed copy hashed once (no stamp yet); no third hash.
+    assert len(hashes) == 2
+    assert str(env.internal) in hashes

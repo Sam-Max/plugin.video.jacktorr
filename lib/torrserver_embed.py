@@ -44,6 +44,80 @@ def _sha256(path):
     return digest.hexdigest()
 
 
+# Stamp: JSON next to the installed copy, so boots do not re-hash the 64 MB
+# library. It holds the copy's sha256/size/mtime_ns and, when installed from a
+# bundled file, that source's path/size/mtime_ns. Trust model: the stamp lives
+# in app-private storage; anyone who can rewrite it can already replace the
+# library itself.
+def _stamp_path(dest):
+    return dest + ".stamp"
+
+
+def _stat_id(path):
+    st = os.stat(path)
+    return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+
+def _read_stamp(dest):
+    """Parsed stamp, or None when missing or corrupt (never raises)."""
+    try:
+        with open(_stamp_path(dest), "r") as f:
+            stamp = json.load(f)
+        if (isinstance(stamp["sha256"], str) and isinstance(stamp["size"], int)
+                and isinstance(stamp["mtime_ns"], int)):
+            return stamp
+    except Exception:
+        pass
+    return None
+
+
+def _write_stamp(dest, digest, source=None):
+    """Record the installed copy (stat taken now) and optionally its source."""
+    try:
+        stamp = dict(_stat_id(dest), sha256=digest)
+        if source:
+            stamp["source"] = dict(_stat_id(source), path=source)
+        tmp = _stamp_path(dest) + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(stamp, f)
+        os.replace(tmp, _stamp_path(dest))
+    except Exception as e:
+        logging.debug("Embedded TorrServer: cannot write stamp: %s", e)
+
+
+def _stamp_matches_dest(stamp, dest):
+    try:
+        ident = _stat_id(dest)
+    except OSError:
+        return False
+    return bool(stamp) and (
+        stamp["size"] == ident["size"] and stamp["mtime_ns"] == ident["mtime_ns"])
+
+
+def _installed_sha(dest):
+    """SHA256 of the installed copy; hashes only when the stamp is stale."""
+    stamp = _read_stamp(dest)
+    if _stamp_matches_dest(stamp, dest):
+        return stamp["sha256"]
+    digest = _sha256(dest)
+    _write_stamp(dest, digest)
+    return digest
+
+
+def _installed_from(source, dest):
+    """True when the stamp proves dest is an unchanged install of source."""
+    stamp = _read_stamp(dest)
+    if not _stamp_matches_dest(stamp, dest):
+        return False
+    try:
+        recorded = stamp["source"]
+        ident = _stat_id(source)
+        return (recorded["path"] == source and recorded["size"] == ident["size"]
+                and recorded["mtime_ns"] == ident["mtime_ns"])
+    except Exception:
+        return False
+
+
 def _load_library(path):
     lib = _LOADED.get(path)
     if lib is None:
@@ -145,22 +219,31 @@ class EmbeddedTorrServer(object):
                 self._fail("download failed: %s" % e)
             return None
 
-    def _install(self, source, move=False):
+    def _install(self, source, digest=None, record_source=True):
+        """Install source; digest is its already verified SHA256, if known."""
         dest_dir = internal_lib_dir()
         dest = os.path.join(dest_dir, LIB_NAME)
+        stamp_source = source if record_source else None
         try:
-            if os.path.exists(dest) and _sha256(dest) == _sha256(source):
+            digest = digest or _sha256(source)
+            if os.path.exists(dest) and _installed_sha(dest) == digest:
                 logging.debug("Embedded TorrServer: library up to date at %s", dest)
+                _write_stamp(dest, digest, stamp_source)
                 return dest
             os.makedirs(dest_dir, exist_ok=True)
             tmp = dest + ".tmp"
             shutil.copyfile(source, tmp)
             os.chmod(tmp, 0o755)
             os.replace(tmp, dest)
+            _write_stamp(dest, digest, stamp_source)
             return dest
         except Exception as e:
             self._fail("cannot install library: %s" % e)
             return None
+
+    def _pinned_sha(self):
+        entry = (self.manifest or load_manifest())["files"][self.platform_key]
+        return (entry.get("sha256") or "").lower()
 
     def _cached_installed(self):
         """Internal copy when it matches the pinned SHA256, else None."""
@@ -168,7 +251,7 @@ class EmbeddedTorrServer(object):
             entry = (self.manifest or load_manifest())["files"][self.platform_key]
             expected = (entry.get("sha256") or "").lower()
             dest = os.path.join(internal_lib_dir(), LIB_NAME)
-            if expected and os.path.isfile(dest) and _sha256(dest) == expected:
+            if expected and os.path.isfile(dest) and _installed_sha(dest) == expected:
                 logging.debug("Embedded TorrServer: using verified copy %s", dest)
                 return dest
         except Exception:
@@ -183,22 +266,25 @@ class EmbeddedTorrServer(object):
             return True
 
         bundled = os.path.join(kodi.ADDON_PATH, "resources", "bin", self.platform_key, LIB_NAME)
-        downloaded = None
-        cached = self._cached_installed()
+        dest = os.path.join(internal_lib_dir(), LIB_NAME)
         if os.path.isfile(bundled):
-            source = bundled
-        elif cached:
-            source = cached
+            if _installed_from(bundled, dest):
+                installed = dest  # nothing changed since the last install
+            else:
+                installed = self._install(bundled)
         else:
-            downloaded = self._download()
-            if downloaded is None:
-                return False
-            source = downloaded
-        try:
-            installed = self._install(source)
-        finally:
-            if downloaded and os.path.exists(downloaded):
-                os.remove(downloaded)
+            installed = self._cached_installed()
+            if installed is None:
+                downloaded = self._download()
+                if downloaded is None:
+                    return False
+                try:
+                    # The download was verified against the pinned SHA256.
+                    installed = self._install(
+                        downloaded, digest=self._pinned_sha(), record_source=False)
+                finally:
+                    if os.path.exists(downloaded):
+                        os.remove(downloaded)
         if installed is None:
             return False
 
