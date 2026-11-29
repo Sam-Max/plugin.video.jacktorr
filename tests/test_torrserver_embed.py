@@ -321,3 +321,102 @@ def test_is_running_probes_echo_when_not_loaded(env):
     assert s.is_running() is False
     env.http.echo = True
     assert s.is_running() is True
+
+
+# ---- S8: abort, deadline, cached internal copy ---------------------------
+
+
+def test_abort_during_readiness_returns_false_quietly_and_stop_works(env):
+    bundle(env)
+    env.holder["lib"] = Lib(env.http, ready=False)
+    s = te.EmbeddedTorrServer(
+        8090, str(env.data), env.log, platform_key=KEY, manifest=manifest(),
+        http=env.http, abort_requested=lambda: True)
+    assert s.start() is False
+    assert env.notes == []
+    assert s.started_by_us is True
+    s.stop()
+    assert env.holder["lib"].calls[-1] == ("stop",)
+
+
+def test_abort_during_download_removes_temp_and_never_loads(env):
+    class Chunks(FakeResponse):
+        def iter_content(self, chunk_size=1):
+            yield b"a"
+            yield b"b"
+
+    class Http(FakeHttp):
+        def get(self, url, **kwargs):
+            if url.endswith("/echo"):
+                raise OSError("refused")
+            self.downloads.append(url)
+            return Chunks(200)
+
+    aborted = iter([False, True, True, True])
+    s = te.EmbeddedTorrServer(
+        8090, str(env.data), env.log, platform_key=KEY, manifest=manifest(),
+        http=Http(), abort_requested=lambda: next(aborted, True))
+    assert s.start() is False
+    assert env.cdll_calls == []
+    assert list(env.tmp.glob("**/*.tmp")) == []
+    assert not env.internal.exists()
+    assert len(env.notes) <= 1
+
+
+def test_download_deadline_exceeded_fails_with_one_notification(env):
+    class Slow(FakeResponse):
+        def iter_content(self, chunk_size=1):
+            yield b"a"
+            yield b"b"
+
+    class Http(FakeHttp):
+        def get(self, url, **kwargs):
+            if url.endswith("/echo"):
+                raise OSError("refused")
+            return Slow(200)
+
+    clock = iter(range(0, 10000, 100))
+    with mock.patch.object(te.time, "time", lambda: next(clock)):
+        s = te.EmbeddedTorrServer(
+            8090, str(env.data), env.log, platform_key=KEY, manifest=manifest(),
+            http=Http(), download_deadline=150)
+        assert s.start() is False
+    assert len(env.notes) == 1
+    assert env.cdll_calls == []
+    assert list(env.tmp.glob("**/*.tmp")) == []
+
+
+def test_cached_internal_copy_matching_pin_skips_download(env):
+    env.internal.parent.mkdir(parents=True)
+    env.internal.write_bytes(BLOB)
+    assert env.make().start() is True
+    assert env.http.downloads == []
+    assert env.cdll_calls == [str(env.internal)]
+    assert env.notes == []
+
+
+def test_cached_tampered_copy_is_redownloaded_and_replaced_before_load(env, monkeypatch):
+    env.internal.parent.mkdir(parents=True)
+    env.internal.write_bytes(b"tampered")
+    seen = []
+    orig = te.ctypes.CDLL
+
+    def cdll(path):
+        seen.append(open(path, "rb").read())
+        return orig(path)
+
+    monkeypatch.setattr(te.ctypes, "CDLL", cdll)
+    assert env.make().start() is True
+    assert env.http.downloads == [URL]
+    assert seen == [BLOB]
+    assert env.internal.read_bytes() == BLOB
+
+
+def test_cached_copy_refused_when_pinned_hash_empty(env):
+    env.internal.parent.mkdir(parents=True)
+    env.internal.write_bytes(BLOB)
+    s = env.make(mf=manifest(""))
+    assert s.start() is False
+    assert env.http.downloads == []
+    assert env.cdll_calls == []
+    assert len(env.notes) == 1

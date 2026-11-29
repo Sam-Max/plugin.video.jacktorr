@@ -265,3 +265,57 @@ def test_migration_runs_only_once(monkeypatch, store):
     settings.migrate_builtin_torrserver()
 
     assert store["builtin_torrserver"] == "true"
+
+
+@pytest.mark.parametrize(
+    "platform_arch, extra",
+    [
+        ("android_arm", {"service_login": "user"}),
+        ("android_arm", {"service_password": "secret"}),
+        ("android_arm64", {"ssl_connection": "true"}),
+        ("linux_x64", {}),
+        ("windows_x64", {}),
+    ],
+)
+def test_migration_disables_builtin_for_each_condition_alone(
+    monkeypatch, store, platform_arch, extra
+):
+    _platform(monkeypatch, platform_arch)
+    store.update({"builtin_torrserver": "true", "service_host": "127.0.0.1"})
+    store.update(extra)
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "false"
+    assert store["builtin_torrserver_migrated"] == "true"
+
+
+def test_migration_keeps_builtin_when_local_supported_without_credentials_or_ssl(
+    monkeypatch, store
+):
+    _platform(monkeypatch, "android_arm64")
+    store.update(
+        {
+            "builtin_torrserver": "true",
+            "service_host": "localhost",
+            "service_login": "",
+            "service_password": "",
+            "ssl_connection": "false",
+        }
+    )
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "true"
+    assert store["builtin_torrserver_migrated"] == "true"
+
+
+def test_migration_extra_conditions_run_only_once(monkeypatch, store):
+    _platform(monkeypatch, "linux_x64")
+    store.update({"builtin_torrserver": "true", "service_host": "127.0.0.1"})
+    settings.migrate_builtin_torrserver()
+    store["builtin_torrserver"] = "true"
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "true"

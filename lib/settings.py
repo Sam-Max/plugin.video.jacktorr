@@ -23,11 +23,23 @@ def builtin_torrserver_active():
     return builtin_torrserver_enabled() and builtin_torrserver_supported()
 
 
+def _is_true(value):
+    return str(value).strip().lower() == "true"
+
+
 @once("builtin_torrserver_migrated")
 def migrate_builtin_torrserver():
     # Read the raw stored host: the getter is overridden while built-in is active.
+    # Stay external when the saved setup could not work built-in: remote host,
+    # unsupported platform, or credentials/SSL (ignored while built-in is on).
     host = (get_setting("service_host") or "").strip().lower()
-    if host not in LOCAL_HOSTS:
+    if (
+        host not in LOCAL_HOSTS
+        or not builtin_torrserver_supported()
+        or (get_setting("service_login") or "").strip()
+        or (get_setting("service_password") or "").strip()
+        or _is_true(get_setting("ssl_connection"))
+    ):
         set_boolean_setting("builtin_torrserver", False)
 
 

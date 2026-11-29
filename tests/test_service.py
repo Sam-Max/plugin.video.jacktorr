@@ -552,6 +552,7 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     monitor._lock = threading.Lock()
     monitor._enabled = None
     monitor._log_path = "/data/torrserver.log"
+    monitor.abortRequested = lambda: False
     monitor._update_daemon_settings = MagicMock(return_value=True)
     return monitor, state
 
@@ -693,3 +694,58 @@ def test_embedded_start_failure_does_not_raise_and_sync_continues(monkeypatch):
 
     monitor.waitForAbort.assert_called_once_with()
     assert monitor._update_daemon_settings.call_count == 2
+
+
+def test_failed_embedded_start_is_not_retried_on_unrelated_settings_changes(
+    monkeypatch,
+):
+    monitor, _state = _embedded_monitor(monkeypatch)
+    _FakeEmbedded.start_result = False
+
+    for _ in range(4):
+        monitor.onSettingsChanged()
+
+    assert len(_FakeEmbedded.instances) == 1
+    assert monitor._update_daemon_settings.call_count == 4
+
+
+def test_failed_embedded_start_is_retried_after_port_change(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch, port=8090)
+    _FakeEmbedded.start_result = False
+    monitor.onSettingsChanged()
+
+    state["port"] = 9000
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+
+    assert [s.port for s in _FakeEmbedded.instances] == [8090, 9000]
+
+
+def test_failed_embedded_start_is_retried_after_toggle_off_and_on(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch)
+    _FakeEmbedded.start_result = False
+    monitor.onSettingsChanged()
+
+    state.update(active=False, enabled=False)
+    monitor.onSettingsChanged()
+    state.update(active=True, enabled=True)
+    monitor.onSettingsChanged()
+
+    assert len(_FakeEmbedded.instances) == 2
+
+
+def test_embedded_server_receives_abort_requested(monkeypatch):
+    monitor, _state = _embedded_monitor(monkeypatch)
+    captured = {}
+    original = _FakeEmbedded.__init__
+
+    def init(self, port, data_dir, log_path, **kwargs):
+        captured.update(kwargs)
+        original(self, port, data_dir, log_path, **kwargs)
+
+    monkeypatch.setattr(_FakeEmbedded, "__init__", init)
+    monitor.abortRequested = lambda: False
+
+    monitor.onSettingsChanged()
+
+    assert captured["abort_requested"] == monitor.abortRequested
