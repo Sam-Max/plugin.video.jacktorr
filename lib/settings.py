@@ -54,8 +54,9 @@ def _is_true(value):
 
 
 def migrate_builtin_torrserver():
+    upgrading = get_boolean_setting("builtin_torrserver_migrated")
     _migrate_builtin_default()
-    _migrate_pilot_linux_toggle()
+    _migrate_linux_to_single_toggle(upgrading)
 
 
 @once("builtin_torrserver_migrated")
@@ -75,10 +76,16 @@ def _migrate_builtin_default():
 
 
 @once("builtin_torrserver_linux_migrated")
-def _migrate_pilot_linux_toggle():
-    # Linux pilot builds had a separate toggle; keep the user's choice.
-    if get_boolean_setting("builtin_torrserver_linux"):
-        set_boolean_setting("builtin_torrserver", True)
+def _migrate_linux_to_single_toggle(upgrading):
+    # Before the single toggle, Linux ignored builtin_torrserver (the Android
+    # toggle) and only the pilot's builtin_torrserver_linux could turn the
+    # built-in server on. Carry that result over, on or off, so an upgrade
+    # never switches a Linux install away from its external server. Fresh
+    # installs keep the default from _migrate_builtin_default().
+    if upgrading and detected_builtin_platform() == "linux_x64":
+        set_boolean_setting(
+            "builtin_torrserver", get_boolean_setting("builtin_torrserver_linux")
+        )
 
 
 def get_service_host():

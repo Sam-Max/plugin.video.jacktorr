@@ -9,7 +9,7 @@ All notable changes to JackTorr are documented in this file.
 - Optional **Allow access from other devices (LAN)** setting (off by default) makes the built-in TorrServer listen on all interfaces instead of loopback only; the built-in server has no password.
 - An already running local TorrServer on the configured port is reused instead.
 - `scripts/build_zips.py` to build the plain and per-architecture addon zips.
-- Built-in TorrServer on Linux x86-64, on by default like Android: JackTorr runs the verified official executable as a separate process. The plain ZIP downloads the pinned binary on demand; the `linux_x64` ZIP includes it for offline installation. An already running local TorrServer on the configured port is reused.
+- Built-in TorrServer on Linux x86-64, on by default for new installs like Android (upgrades keep their current server): JackTorr runs the verified official executable as a separate process. The plain ZIP downloads the pinned binary on demand; the `linux_x64` ZIP includes it for offline installation. An already running local TorrServer on the configured port is reused.
 - **Built-in TorrServer platform** setting (`Auto` by default) to override the detected platform, like Elementum's platform selector.
 
 ### Fixed

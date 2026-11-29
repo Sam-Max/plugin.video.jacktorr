@@ -443,6 +443,35 @@ def test_migration_folds_pilot_linux_toggle_once(monkeypatch, store, pilot_linux
     assert store["builtin_torrserver"] == "false"
 
 
+@pytest.mark.parametrize("android_box, pilot_linux", [
+    ("true", "false"), ("true", ""), ("false", "")])
+def test_upgrade_on_linux_keeps_what_linux_used_before(
+    monkeypatch, store, android_box, pilot_linux
+):
+    # Before, Linux ignored builtin_torrserver (it was the Android toggle)
+    # and only the pilot Linux toggle (or nothing) decided: keep that result.
+    _platform(monkeypatch, "linux_x64")
+    monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
+    store.update({"builtin_torrserver": android_box, "builtin_torrserver_migrated": "true",
+                  "builtin_torrserver_linux": pilot_linux,
+                  "service_host": "192.168.50.26"})
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "false"
+    assert settings.get_service_host() == "192.168.50.26"
+
+
+def test_upgrade_on_android_leaves_the_android_toggle_alone(monkeypatch, store):
+    _platform(monkeypatch, "android_arm64")
+    store.update({"builtin_torrserver": "true", "builtin_torrserver_migrated": "true"})
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "true"
+    assert store["builtin_torrserver_linux_migrated"] == "true"
+
+
 def test_migration_extra_conditions_run_only_once(monkeypatch, store):
     _platform(monkeypatch, "windows_x64")
     store.update({"builtin_torrserver": "true", "service_host": "127.0.0.1"})
