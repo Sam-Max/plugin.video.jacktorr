@@ -1,7 +1,9 @@
 """Launcher for the embedded TorrServer shared library (Android).
 
-Pure launcher: knows nothing about Kodi settings. The caller supplies the
-port and paths.
+The launcher itself knows nothing about Kodi settings: the caller supplies the
+port and paths. early_start() is the one entry that reads settings, so the
+root service.py can start the server before the heavy imports (S11). Keep this
+module free of top-level imports of requests, urllib or http.client.
 """
 import ctypes
 import hashlib
@@ -9,15 +11,24 @@ import json
 import logging
 import os
 import shutil
+import socket
 import tempfile
 import time
 
-import requests
+import xbmc
 
 from lib import kodi
 from lib.os_platform import get_platform_arch
+from lib.settings import (
+    builtin_torrserver_active,
+    builtin_torrserver_lan_enabled,
+    get_port,
+    migrate_builtin_torrserver,
+)
 
 LIB_NAME = "libtorrserver.so"
+LOG_NAME = "torrserver.log"
+EARLY_READY_TIMEOUT = 15
 
 # Go c-shared libraries cannot be unloaded: keep one handle per path.
 _LOADED = {}
@@ -139,6 +150,32 @@ def _load_library(path):
     return lib
 
 
+def server_args(port, lan):
+    """Constructor arguments shared by the early start and the service."""
+    return {
+        "port": port,
+        "data_dir": os.path.join(kodi.ADDON_DATA, "torrserver"),
+        "log_path": os.path.join(kodi.ADDON_DATA, LOG_NAME),
+        "listen_ip": "0.0.0.0" if lan else "127.0.0.1",
+    }
+
+
+def socket_echo_ok(port, timeout=1.0):
+    """GET /echo on loopback with a raw socket (no requests/urllib import)."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+            s.sendall(b"GET /echo HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+            head = b""
+            while b"\r\n" not in head and len(head) < 64:
+                chunk = s.recv(64)
+                if not chunk:
+                    break
+                head += chunk
+        return head.split(b"\r\n", 1)[0].split()[1:2] == [b"200"]
+    except Exception:
+        return False
+
+
 def _text(value):
     if isinstance(value, bytes):
         return value.decode("utf-8", "replace")
@@ -148,13 +185,16 @@ def _text(value):
 class EmbeddedTorrServer(object):
     def __init__(self, port, data_dir, log_path, platform_key=None,
                  manifest=None, http=None, abort_requested=None,
-                 download_deadline=300, listen_ip="127.0.0.1"):
+                 download_deadline=300, listen_ip="127.0.0.1",
+                 echo_probe=None, quiet=False):
         self.port = int(port)
         self.data_dir = data_dir
         self.log_path = log_path
         self.platform_key = platform_key or get_platform_arch()
         self.manifest = manifest
-        self.http = http or requests
+        self.http = http  # None: requests is imported on first use
+        self._echo_probe = echo_probe
+        self._quiet = quiet  # log failures without notifying
         self._abort_requested = abort_requested or (lambda: False)
         self.download_deadline = download_deadline
         self.listen_ip = listen_ip
@@ -166,15 +206,24 @@ class EmbeddedTorrServer(object):
     def _echo_url(self):
         return "http://127.0.0.1:%d/echo" % self.port
 
+    def _http(self):
+        if self.http is None:
+            import requests
+            self.http = requests
+        return self.http
+
     def _echo_ok(self):
+        if self._echo_probe is not None:
+            return self._echo_probe()
         try:
-            return self.http.get(self._echo_url, timeout=2).status_code == 200
+            return self._http().get(self._echo_url, timeout=2).status_code == 200
         except Exception:
             return False
 
     def _fail(self, reason):
         logging.error("Embedded TorrServer: %s", reason)
-        kodi.notification("Built-in TorrServer: %s" % reason)
+        if not self._quiet:
+            kodi.notification("Built-in TorrServer: %s" % reason)
         return False
 
     def _download(self):
@@ -198,7 +247,7 @@ class EmbeddedTorrServer(object):
                 os.makedirs(tmp_dir)
             fd, tmp_path = tempfile.mkstemp(prefix="libtorrserver.", suffix=".tmp", dir=tmp_dir)
             with os.fdopen(fd, "wb") as out:
-                response = self.http.get(url, stream=True, timeout=30)
+                response = self._http().get(url, stream=True, timeout=30)
                 if response.status_code != 200:
                     raise IOError("HTTP %s" % response.status_code)
                 deadline = time.time() + self.download_deadline
@@ -267,7 +316,7 @@ class EmbeddedTorrServer(object):
         return None
 
     # -- public API --------------------------------------------------------
-    def start(self, timeout=30):
+    def start(self, timeout=30, allow_download=True):
         if self._echo_ok():
             logging.info("Embedded TorrServer: reusing server on port %d", self.port)
             self.started_by_us = False
@@ -283,6 +332,9 @@ class EmbeddedTorrServer(object):
         else:
             installed = self._cached_installed()
             if installed is None:
+                if not allow_download:
+                    logging.info("Embedded TorrServer: library needs a download")
+                    return False
                 downloaded = self._download()
                 if downloaded is None:
                     return False
@@ -350,3 +402,33 @@ class EmbeddedTorrServer(object):
             except Exception:
                 return False
         return self._echo_ok()
+
+
+def early_start():
+    """Start the built-in server using only stdlib and Kodi modules.
+
+    Returns the server (ours, or an already running one that is reused) or
+    None. Never raises and never notifies: when the library needs a download
+    or anything fails, the normal service path retries later.
+    """
+    server = None
+    try:
+        kodi.set_logger()
+        migrate_builtin_torrserver()
+        if not builtin_torrserver_active():
+            return None
+        args = server_args(get_port(), builtin_torrserver_lan_enabled())
+        server = EmbeddedTorrServer(
+            abort_requested=xbmc.Monitor().abortRequested,
+            echo_probe=lambda: socket_echo_ok(args["port"]),
+            quiet=True,
+            **args)
+        ok = server.start(timeout=EARLY_READY_TIMEOUT, allow_download=False)
+    except Exception:
+        logging.exception("Embedded TorrServer: early start failed")
+        ok = False
+    # A server we started is kept even if it missed readiness, so it can
+    # still be stopped.
+    if server is not None and (ok or server.started_by_us):
+        return server
+    return None

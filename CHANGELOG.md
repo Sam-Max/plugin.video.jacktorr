@@ -11,6 +11,7 @@ All notable changes to JackTorr are documented in this file.
 - `scripts/build_zips.py` to build the plain and per-architecture addon zips.
 
 ### Changed
+- The built-in TorrServer starts earlier during Kodi boot.
 - Installs with a non-local server address, a saved login/password or SSL, or on a non-Android platform keep using their external server: the built-in server is switched off once for them.
 
 ## 1.3.0

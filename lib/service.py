@@ -10,7 +10,7 @@ import xbmc
 import xbmcgui
 
 from lib import kodi
-from lib.torrserver_embed import EmbeddedTorrServer
+from lib.torrserver_embed import EmbeddedTorrServer, server_args
 from lib.settings import (
     builtin_torrserver_active,
     builtin_torrserver_enabled,
@@ -42,7 +42,6 @@ class DaemonMonitor(xbmc.Monitor):
     _settings_set_uri = "settings"
 
     settings_name = "settings.json"
-    log_name = "torrserver.log"
 
     _embedded = None
     _embedded_port = None
@@ -55,7 +54,6 @@ class DaemonMonitor(xbmc.Monitor):
         super(DaemonMonitor, self).__init__()
         self._lock = threading.Lock()
         self._settings_path = os.path.join(kodi.ADDON_DATA, self.settings_name)
-        self._log_path = os.path.join(kodi.ADDON_DATA, self.log_name)
         self._enabled = None
         self._host = get_service_host()
         self._port = get_port()
@@ -173,6 +171,12 @@ class DaemonMonitor(xbmc.Monitor):
 
         return True
 
+    def adopt_embedded(self, server):
+        """Take over a server started by torrserver_embed.early_start()."""
+        self._embedded = server
+        self._embedded_port = server.port
+        self._embedded_listen_ip = server.listen_ip
+
     def _stop_embedded_server(self):
         server, self._embedded = self._embedded, None
         if server is not None:
@@ -184,9 +188,8 @@ class DaemonMonitor(xbmc.Monitor):
         try:
             if builtin_torrserver_active():
                 port = get_port()
-                listen_ip = (
-                    "0.0.0.0" if builtin_torrserver_lan_enabled() else "127.0.0.1"
-                )
+                args = server_args(port, builtin_torrserver_lan_enabled())
+                listen_ip = args["listen_ip"]
                 if self._embedded is not None and (
                     self._embedded_port != port
                     or self._embedded_listen_ip != listen_ip
@@ -198,11 +201,7 @@ class DaemonMonitor(xbmc.Monitor):
                 ) and self._embedded is None:
                     self._embedded_failed_port = None
                     server = EmbeddedTorrServer(
-                        port,
-                        os.path.join(kodi.ADDON_DATA, "torrserver"),
-                        self._log_path,
-                        abort_requested=self.abortRequested,
-                        listen_ip=listen_ip,
+                        abort_requested=self.abortRequested, **args
                     )
                     # Keep a server we started even if it never became
                     # ready, so abort, toggles and port changes still stop it
@@ -265,8 +264,11 @@ def handle_first_run():
     kodi.open_settings()
 
 
-def run():
+def run(early=None):
     kodi.set_logger()
-    migrate_builtin_torrserver()
+    migrate_builtin_torrserver()  # no-op when early_start() already ran it
     handle_first_run()
-    DaemonMonitor().start()
+    monitor = DaemonMonitor()
+    if early is not None:
+        monitor.adopt_embedded(early)
+    monitor.start()
