@@ -182,7 +182,7 @@ def test_load_manifest_reads_shipped_file():
     assert m["version"].startswith("MatriX.")
     assert m["base_url"] == (
         "https://github.com/Sam-Max/torrserver-embed/releases/download/%s/" % m["version"])
-    assert set(m["files"]) == {"android_arm", "android_arm64"}
+    assert set(m["files"]) == {"android_arm", "android_arm64", "linux_x64"}
     assert m["files"]["android_arm"]["name"] == "libtorrserver-android-arm.so"
     for entry in m["files"].values():
         assert len(entry["sha256"]) == 64

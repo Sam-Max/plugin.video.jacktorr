@@ -188,13 +188,14 @@ def test_builtin_label_exists_in_every_language_file():
         ("android_arm", True),
         ("android_arm64", True),
         ("android_x86", False),
-        ("linux_x64", False),
+        ("linux_x64", True),
         ("windows_x64", False),
         ("darwin_arm64", False),
     ],
 )
-def test_supported_only_on_android_arm_and_arm64(monkeypatch, platform_arch, supported):
+def test_supported_platforms(monkeypatch, platform_arch, supported):
     _platform(monkeypatch, platform_arch)
+    monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
 
     assert settings.builtin_torrserver_supported() is supported
 
@@ -204,9 +205,10 @@ def test_supported_only_on_android_arm_and_arm64(monkeypatch, platform_arch, sup
 def test_active_requires_enabled_and_supported(monkeypatch, store, enabled, platform_arch):
     store["builtin_torrserver"] = enabled
     _platform(monkeypatch, platform_arch)
+    monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
 
     expected = enabled == "true" and platform_arch.startswith("android_arm")
-    assert settings.builtin_torrserver_enabled() is (enabled == "true")
+    assert settings.builtin_torrserver_enabled() is expected
     assert settings.builtin_torrserver_active() is expected
 
 

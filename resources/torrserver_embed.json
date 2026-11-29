@@ -9,6 +9,11 @@
     "android_arm64": {
       "name": "libtorrserver-android-arm64.so",
       "sha256": "c9aa21d36323af9da006c00ca506b1840ac7513842667e00766381325e2059df"
+    },
+    "linux_x64": {
+      "name": "TorrServer-linux-amd64",
+      "bundle_name": "TorrServer",
+      "sha256": "0bb8209079ce8a4babe0ff07f3b92cea01bfe93c8741ecdc1b62d6e250e457bb"
     }
   }
 }

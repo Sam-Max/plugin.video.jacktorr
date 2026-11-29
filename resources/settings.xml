@@ -9,6 +9,7 @@
         <setting id="ssl_connection" type="bool" label="30031" default="false" enable="eq(-5,false)"/>
         <setting id="service_login" label="30005" type="text" default="" enable="eq(-6,false)"/>
         <setting id="service_password" label="30006" type="text" option="hidden" default="" enable="eq(-7,false)"/>
+        <setting id="builtin_torrserver_linux" type="bool" label="30274" default="false" visible="System.Platform.Linux + !System.Platform.Android"/>
     </category>
     <category label="30087">
         <setting id="files_order" type="enum" label="30064" default="0" lvalues="30065|30066|30067"/>

@@ -447,3 +447,7 @@ msgstr "Use built-in TorrServer (Android)"
 msgctxt "#30273"
 msgid "Allow access from other devices (LAN)"
 msgstr "Allow access from other devices (LAN)"
+
+msgctxt "#30274"
+msgid "Use built-in TorrServer (Linux x86-64, experimental)"
+msgstr ""

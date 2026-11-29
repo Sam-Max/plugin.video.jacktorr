@@ -116,6 +116,30 @@ def test_arch_zips_contain_library(tree, tmp_path):
             assert sos == [f"{TOP}resources/bin/{key}/libtorrserver.so"]
 
 
+def test_linux_zip_contains_only_verified_executable(tree, tmp_path):
+    manifest = write_manifest(tree, sha(SO_ARM), sha(SO_ARM64))
+    config = json.loads(manifest.read_text())
+    data = b"linux-executable"
+    config["files"]["linux_x64"] = {
+        "name": "TorrServer-linux-amd64", "sha256": sha(data), "bundle_name": "TorrServer",
+    }
+    manifest.write_text(json.dumps(config))
+    stale = tree / "resources/bin/linux_x64/TorrServer"
+    stale.parent.mkdir()
+    stale.write_bytes(b"stale")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "TorrServer-linux-amd64").write_bytes(data)
+    out = tmp_path / "out"
+    r = run(tree, "--out", str(out), "--bin-dir", str(bindir))
+    assert (r.returncode, r.stderr) == (0, "")
+    asset = TOP + "resources/bin/linux_x64/TorrServer"
+    assert asset not in names(out / "plugin.video.jacktorr-9.9.9.zip")
+    with zipfile.ZipFile(out / "plugin.video.jacktorr-9.9.9-linux_x64.zip") as z:
+        assert z.read(asset) == data
+        assert [n for n in z.namelist() if n.startswith(TOP + "resources/bin/")] == [asset]
+
+
 def test_sha_mismatch_fails(tree, tmp_path):
     write_manifest(tree, sha(SO_ARM), sha(SO_ARM64))
     bindir = tmp_path / "bin"

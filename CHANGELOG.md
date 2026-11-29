@@ -9,6 +9,7 @@ All notable changes to JackTorr are documented in this file.
 - Optional **Allow access from other devices (LAN)** setting (off by default) makes the built-in TorrServer listen on all interfaces instead of loopback only; the built-in server has no password.
 - An already running local TorrServer on the configured port is reused instead.
 - `scripts/build_zips.py` to build the plain and per-architecture addon zips.
+- Experimental, opt-in Linux x86-64 TorrServer in the `linux_x64` ZIP, using the verified official executable as a separate process.
 
 ### Changed
 - The built-in TorrServer starts earlier during Kodi boot.

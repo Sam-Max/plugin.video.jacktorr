@@ -19,6 +19,7 @@ from lib.settings import (
     migrate_builtin_torrserver,
     get_password,
     get_port,
+    linux_builtin_supported,
     get_service_host,
     get_username,
     apply_settings_to_torrserver,
@@ -183,12 +184,13 @@ class DaemonMonitor(xbmc.Monitor):
             server.stop()
 
     def _sync_embedded_server(self):
-        """Start, stop or restart the in-process TorrServer to match settings.
+        """Start, stop or restart the built-in TorrServer to match settings.
         Never raises: EmbeddedTorrServer reports start failures itself."""
         try:
             if builtin_torrserver_active():
                 port = get_port()
-                args = server_args(port, builtin_torrserver_lan_enabled())
+                linux = linux_builtin_supported()
+                args = server_args(port, not linux and builtin_torrserver_lan_enabled())
                 listen_ip = args["listen_ip"]
                 if self._embedded is not None and (
                     self._embedded_port != port
@@ -200,9 +202,12 @@ class DaemonMonitor(xbmc.Monitor):
                     or self._embedded_failed_listen_ip != listen_ip
                 ) and self._embedded is None:
                     self._embedded_failed_port = None
-                    server = EmbeddedTorrServer(
-                        abort_requested=self.abortRequested, **args
-                    )
+                    if linux:
+                        from lib.torrserver_linux import LinuxTorrServer
+                        args.pop("listen_ip")
+                        server = LinuxTorrServer(abort_requested=self.abortRequested, **args)
+                    else:
+                        server = EmbeddedTorrServer(abort_requested=self.abortRequested, **args)
                     # Keep a server we started even if it never became
                     # ready, so abort, toggles and port changes still stop it
                     # and it is not started a second time.
@@ -226,7 +231,7 @@ class DaemonMonitor(xbmc.Monitor):
                     self._unsupported_logged = True
                     logging.info(
                         "Built-in TorrServer is only available on Android "
-                        "arm/arm64; using the external server settings"
+                        "arm/arm64 and Linux x86-64; using the external server settings"
                     )
         except Exception:
             logging.exception("Failed syncing the built-in TorrServer")

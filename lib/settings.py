@@ -1,3 +1,5 @@
+import platform
+
 from lib.kodi import (
     get_int_setting,
     get_boolean_setting,
@@ -11,7 +13,15 @@ BUILTIN_PLATFORMS = ("android_arm", "android_arm64")
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 
 
+def linux_builtin_supported():
+    return get_platform_arch() == "linux_x64" and platform.machine().lower() in (
+        "x86_64", "amd64",
+    )
+
+
 def builtin_torrserver_enabled():
+    if linux_builtin_supported():
+        return get_boolean_setting("builtin_torrserver_linux")
     return get_boolean_setting("builtin_torrserver")
 
 
@@ -20,7 +30,7 @@ def builtin_torrserver_lan_enabled():
 
 
 def builtin_torrserver_supported():
-    return get_platform_arch() in BUILTIN_PLATFORMS
+    return get_platform_arch() in BUILTIN_PLATFORMS or linux_builtin_supported()
 
 
 def builtin_torrserver_active():
@@ -39,7 +49,7 @@ def migrate_builtin_torrserver():
     host = (get_setting("service_host") or "").strip().lower()
     if (
         host not in LOCAL_HOSTS
-        or not builtin_torrserver_supported()
+        or get_platform_arch() not in BUILTIN_PLATFORMS
         or (get_setting("service_login") or "").strip()
         or (get_setting("service_password") or "").strip()
         or _is_true(get_setting("ssl_connection"))

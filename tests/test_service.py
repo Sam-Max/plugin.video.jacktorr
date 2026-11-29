@@ -546,6 +546,7 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     }
     monkeypatch.setattr(service, "builtin_torrserver_lan_enabled", lambda: state["lan"])
     monkeypatch.setattr(service, "EmbeddedTorrServer", _FakeEmbedded)
+    monkeypatch.setattr(service, "linux_builtin_supported", lambda: False)
     monkeypatch.setattr(service, "builtin_torrserver_active", lambda: state["active"])
     monkeypatch.setattr(service, "builtin_torrserver_enabled", lambda: state["enabled"])
     monkeypatch.setattr(
@@ -559,6 +560,26 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     monitor.abortRequested = lambda: False
     monitor._update_daemon_settings = MagicMock(return_value=True)
     return monitor, state
+
+
+def test_monitor_uses_linux_backend_and_ignores_android_lan_setting(monkeypatch):
+    from lib import torrserver_linux
+
+    monitor, state = _embedded_monitor(monkeypatch)
+    state["lan"] = True
+    owned = MagicMock(listen_ip="127.0.0.1")
+    constructor = MagicMock(return_value=owned)
+    monkeypatch.setattr(service, "linux_builtin_supported", lambda: True)
+    monkeypatch.setattr(torrserver_linux, "LinuxTorrServer", constructor)
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+    constructor.assert_called_once()
+    assert "listen_ip" not in constructor.call_args.kwargs
+    owned.start.assert_called_once()
+    assert _FakeEmbedded.instances == []
+    state["active"] = False
+    monitor.onSettingsChanged()
+    owned.stop.assert_called_once()
 
 
 def test_run_migrates_before_first_run_dialog(monkeypatch):
