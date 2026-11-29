@@ -109,6 +109,8 @@ Developers can integrate JackTorr into their own addons using the following prot
 | **Play URL** | `plugin://plugin.video.jacktorr/play_url?url=<url>` | Plays torrent from a web URL |
 | **Play Path** | `plugin://plugin.video.jacktorr/play_path?path=<path>` | Plays torrent from a local file path |
 
+All play actions accept an optional `resolution_token=<token>` parameter. If playback fails or is cancelled before it starts, JackTorr sets the Home window (ID 10000) property `plugin.video.jacktorr.resolution_status.<token>` to `failed`, so the calling addon can return cleanly instead of waiting for playback. Nothing is set on success.
+
 ---
 
 ## Screenshots
