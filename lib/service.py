@@ -188,7 +188,10 @@ class DaemonMonitor(xbmc.Monitor):
                         os.path.join(kodi.ADDON_DATA, "torrserver"),
                         self._log_path,
                     )
-                    if server.start():
+                    # Keep a server we started even if it never became
+                    # ready, so abort, toggles and port changes still stop it
+                    # and it is not started a second time.
+                    if server.start() or server.started_by_us:
                         self._embedded = server
                         self._embedded_port = port
             else:

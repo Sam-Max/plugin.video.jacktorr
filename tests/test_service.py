@@ -522,8 +522,13 @@ class _FakeEmbedded:
         self.calls = []
         _FakeEmbedded.instances.append(self)
 
+    started_by_us_on_failure = False
+
     def start(self, timeout=30):
         self.calls.append("start")
+        self.started_by_us = (
+            _FakeEmbedded.start_result or _FakeEmbedded.started_by_us_on_failure
+        )
         return _FakeEmbedded.start_result
 
     def stop(self):
@@ -533,6 +538,7 @@ class _FakeEmbedded:
 def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, port=8090):
     _FakeEmbedded.instances = []
     _FakeEmbedded.start_result = True
+    _FakeEmbedded.started_by_us_on_failure = False
     state = {"active": active, "enabled": enabled, "supported": supported, "port": port}
     monkeypatch.setattr(service, "EmbeddedTorrServer", _FakeEmbedded)
     monkeypatch.setattr(service, "builtin_torrserver_active", lambda: state["active"])
@@ -602,6 +608,20 @@ def test_start_attempts_a_failing_embedded_server_once(monkeypatch):
 
     assert len(_FakeEmbedded.instances) == 1
     monitor._update_daemon_settings.assert_called_once_with()
+
+
+def test_readiness_timeout_keeps_started_server_for_stop(monkeypatch):
+    # TSStart succeeded but /echo never answered: the server is ours and must
+    # still be stopped on abort, and must not be started a second time.
+    monitor, _state = _embedded_monitor(monkeypatch)
+    _FakeEmbedded.start_result = False
+    _FakeEmbedded.started_by_us_on_failure = True
+    monitor.waitForAbort = MagicMock(side_effect=monitor.onSettingsChanged)
+
+    monitor.start()
+
+    assert len(_FakeEmbedded.instances) == 1
+    assert _FakeEmbedded.instances[0].calls == ["start", "stop"]
 
 
 def test_start_does_not_run_embedded_server_when_inactive(monkeypatch):
