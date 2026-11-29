@@ -5,3 +5,7 @@ __pycache__/
 
 # Local ODD task tracking (not part of the addon)
 odd/
+
+# Embedded TorrServer binaries and build output (never committed)
+resources/bin/**/*.so
+dist/
