@@ -75,18 +75,26 @@ class FakeHttp:
 class Lib:
     """Fake ctypes library; TSStart makes the fake server answer /echo."""
 
-    def __init__(self, http=None, start_result=b"", ready=True):
+    def __init__(self, http=None, start_result=b"", ready=True, legacy=False):
         self.http = http
         self.start_result = start_result
         self.ready = ready
         self.calls = []
         # Lambdas accept the argtypes/restype attributes ctypes users set.
         self.TSStart = lambda *a: self._start(*a)
+        if not legacy:
+            self.TSStartAddr = lambda *a: self._start_addr(*a)
         self.TSStop = lambda: self._stop()
         self.TSIsRunning = lambda: 1
 
     def _start(self, *args):
         self.calls.append(("start",) + args)
+        if self.http is not None and self.ready and not self.start_result:
+            self.http.echo = True
+        return self.start_result
+
+    def _start_addr(self, *args):
+        self.calls.append(("start_addr",) + args)
         if self.http is not None and self.ready and not self.start_result:
             self.http.echo = True
         return self.start_result
@@ -146,10 +154,10 @@ def env(tmp_path, monkeypatch):
     e.http = FakeHttp(files={URL: BLOB})
     e.holder["lib"] = Lib(e.http)
 
-    def make(mf=None, http=None):
+    def make(mf=None, http=None, **kwargs):
         return te.EmbeddedTorrServer(
             8090, str(e.data), e.log, platform_key=KEY,
-            manifest=mf or manifest(), http=http or e.http)
+            manifest=mf or manifest(), http=http or e.http, **kwargs)
 
     e.make = make
     return e
@@ -171,10 +179,14 @@ def test_internal_lib_dir_example(monkeypatch):
 def test_load_manifest_reads_shipped_file():
     path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "resources", "torrserver_embed.json")
     m = te.load_manifest(path)
-    assert m["version"] == "MatriX.152-1"
-    assert m["base_url"].startswith("https://github.com/Sam-Max/torrserver-embed/releases/download/")
+    assert m["version"].startswith("MatriX.")
+    assert m["base_url"] == (
+        "https://github.com/Sam-Max/torrserver-embed/releases/download/%s/" % m["version"])
     assert set(m["files"]) == {"android_arm", "android_arm64"}
     assert m["files"]["android_arm"]["name"] == "libtorrserver-android-arm.so"
+    for entry in m["files"].values():
+        assert len(entry["sha256"]) == 64
+        int(entry["sha256"], 16)  # pinned, lowercase hex SHA256
 
 
 def test_load_manifest_default_path(env):
@@ -211,7 +223,8 @@ def test_download_verified_installed_and_started(env):
     assert env.http.downloads == [URL]
     assert env.internal.read_bytes() == BLOB
     assert os.access(str(env.internal), os.X_OK)
-    assert env.holder["lib"].calls[0] == ("start", 8090, str(env.data).encode(), env.log.encode())
+    assert env.holder["lib"].calls[0] == (
+        "start_addr", 8090, str(env.data).encode(), env.log.encode(), b"127.0.0.1")
     assert env.data.is_dir()
     assert env.notes == []
     assert [p.name for p in env.tmp.glob("profile/*.tmp")] == []
@@ -420,3 +433,34 @@ def test_cached_copy_refused_when_pinned_hash_empty(env):
     assert env.http.downloads == []
     assert env.cdll_calls == []
     assert len(env.notes) == 1
+
+
+def test_listen_ip_is_passed_through_to_tsstartaddr(env):
+    bundle(env)
+    s = env.make(listen_ip="0.0.0.0")
+    assert s.start() is True
+    assert env.holder["lib"].calls[0] == (
+        "start_addr", 8090, str(env.data).encode(), env.log.encode(), b"0.0.0.0")
+    assert env.notes == []
+
+
+def test_old_library_loopback_falls_back_to_tsstart(env):
+    bundle(env)
+    env.holder["lib"] = Lib(env.http, legacy=True)
+    s = env.make()
+    assert s.start() is True
+    assert env.holder["lib"].calls[0] == (
+        "start", 8090, str(env.data).encode(), env.log.encode())
+    assert s.started_by_us is True
+    assert env.notes == []
+
+
+def test_old_library_refuses_lan_listen_ip(env):
+    bundle(env)
+    env.holder["lib"] = Lib(env.http, legacy=True)
+    s = env.make(listen_ip="0.0.0.0")
+    assert s.start() is False
+    assert env.holder["lib"].calls == []
+    assert s.started_by_us is False
+    assert len(env.notes) == 1
+    assert env.http.echo is False

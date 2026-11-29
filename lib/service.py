@@ -14,6 +14,7 @@ from lib.torrserver_embed import EmbeddedTorrServer
 from lib.settings import (
     builtin_torrserver_active,
     builtin_torrserver_enabled,
+    builtin_torrserver_lan_enabled,
     builtin_torrserver_supported,
     migrate_builtin_torrserver,
     get_password,
@@ -45,7 +46,9 @@ class DaemonMonitor(xbmc.Monitor):
 
     _embedded = None
     _embedded_port = None
+    _embedded_listen_ip = None
     _embedded_failed_port = None
+    _embedded_failed_listen_ip = None
     _unsupported_logged = False
 
     def __init__(self):
@@ -181,15 +184,25 @@ class DaemonMonitor(xbmc.Monitor):
         try:
             if builtin_torrserver_active():
                 port = get_port()
-                if self._embedded is not None and self._embedded_port != port:
+                listen_ip = (
+                    "0.0.0.0" if builtin_torrserver_lan_enabled() else "127.0.0.1"
+                )
+                if self._embedded is not None and (
+                    self._embedded_port != port
+                    or self._embedded_listen_ip != listen_ip
+                ):
                     self._stop_embedded_server()
-                if self._embedded_failed_port != port and self._embedded is None:
+                if (
+                    self._embedded_failed_port != port
+                    or self._embedded_failed_listen_ip != listen_ip
+                ) and self._embedded is None:
                     self._embedded_failed_port = None
                     server = EmbeddedTorrServer(
                         port,
                         os.path.join(kodi.ADDON_DATA, "torrserver"),
                         self._log_path,
                         abort_requested=self.abortRequested,
+                        listen_ip=listen_ip,
                     )
                     # Keep a server we started even if it never became
                     # ready, so abort, toggles and port changes still stop it
@@ -197,10 +210,12 @@ class DaemonMonitor(xbmc.Monitor):
                     if server.start() or server.started_by_us:
                         self._embedded = server
                         self._embedded_port = port
+                        self._embedded_listen_ip = listen_ip
                     else:
                         # Do not retry (download, notification) until the
                         # port changes or the setting is toggled.
                         self._embedded_failed_port = port
+                        self._embedded_failed_listen_ip = listen_ip
             else:
                 self._embedded_failed_port = None
                 self._stop_embedded_server()

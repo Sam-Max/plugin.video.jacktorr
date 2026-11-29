@@ -15,6 +15,10 @@ def builtin_torrserver_enabled():
     return get_boolean_setting("builtin_torrserver")
 
 
+def builtin_torrserver_lan_enabled():
+    return get_boolean_setting("builtin_torrserver_lan")
+
+
 def builtin_torrserver_supported():
     return get_platform_arch() in BUILTIN_PLATFORMS
 

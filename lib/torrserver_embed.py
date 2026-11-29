@@ -50,6 +50,10 @@ def _load_library(path):
         lib = ctypes.CDLL(path)
         lib.TSStart.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p]
         lib.TSStart.restype = ctypes.c_char_p
+        if hasattr(lib, "TSStartAddr"):
+            lib.TSStartAddr.argtypes = [
+                ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
+            lib.TSStartAddr.restype = ctypes.c_char_p
         lib.TSStop.argtypes = []
         lib.TSStop.restype = ctypes.c_char_p
         lib.TSIsRunning.argtypes = []
@@ -67,7 +71,7 @@ def _text(value):
 class EmbeddedTorrServer(object):
     def __init__(self, port, data_dir, log_path, platform_key=None,
                  manifest=None, http=None, abort_requested=None,
-                 download_deadline=300):
+                 download_deadline=300, listen_ip="127.0.0.1"):
         self.port = int(port)
         self.data_dir = data_dir
         self.log_path = log_path
@@ -76,6 +80,7 @@ class EmbeddedTorrServer(object):
         self.http = http or requests
         self._abort_requested = abort_requested or (lambda: False)
         self.download_deadline = download_deadline
+        self.listen_ip = listen_ip
         self.started_by_us = False
         self._lib = None
 
@@ -201,7 +206,16 @@ class EmbeddedTorrServer(object):
             lib = _load_library(installed)
             if not os.path.isdir(self.data_dir):
                 os.makedirs(self.data_dir)
-            error = _text(lib.TSStart(self.port, self.data_dir.encode(), self.log_path.encode()))
+            data_dir, log_path = self.data_dir.encode(), self.log_path.encode()
+            if hasattr(lib, "TSStartAddr"):
+                error = _text(lib.TSStartAddr(
+                    self.port, data_dir, log_path, self.listen_ip.encode()))
+            elif self.listen_ip == "127.0.0.1":
+                # Older library: TSStart already binds to loopback.
+                error = _text(lib.TSStart(self.port, data_dir, log_path))
+            else:
+                return self._fail(
+                    "library too old to listen on %s" % self.listen_ip)
         except Exception as e:
             return self._fail("cannot start library: %s" % e)
         if error:

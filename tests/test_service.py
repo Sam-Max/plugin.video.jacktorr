@@ -515,8 +515,9 @@ class _FakeEmbedded:
     instances = []
     start_result = True
 
-    def __init__(self, port, data_dir, log_path, **_kwargs):
+    def __init__(self, port, data_dir, log_path, **kwargs):
         self.port = port
+        self.listen_ip = kwargs.get("listen_ip")
         self.data_dir = data_dir
         self.log_path = log_path
         self.calls = []
@@ -539,7 +540,11 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     _FakeEmbedded.instances = []
     _FakeEmbedded.start_result = True
     _FakeEmbedded.started_by_us_on_failure = False
-    state = {"active": active, "enabled": enabled, "supported": supported, "port": port}
+    state = {
+        "active": active, "enabled": enabled, "supported": supported,
+        "port": port, "lan": False,
+    }
+    monkeypatch.setattr(service, "builtin_torrserver_lan_enabled", lambda: state["lan"])
     monkeypatch.setattr(service, "EmbeddedTorrServer", _FakeEmbedded)
     monkeypatch.setattr(service, "builtin_torrserver_active", lambda: state["active"])
     monkeypatch.setattr(service, "builtin_torrserver_enabled", lambda: state["enabled"])
@@ -682,6 +687,52 @@ def test_port_change_restarts_embedded_server_on_new_port(monkeypatch):
     assert first.calls == ["start", "stop"]
     assert second.port == 9000
     assert second.calls == ["start"]
+
+
+def test_embedded_server_listens_on_loopback_by_default(monkeypatch):
+    monitor, _state = _embedded_monitor(monkeypatch)
+    monitor.onSettingsChanged()
+
+    assert [s.listen_ip for s in _FakeEmbedded.instances] == ["127.0.0.1"]
+
+
+def test_embedded_server_listens_on_all_interfaces_when_lan_enabled(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch)
+    state["lan"] = True
+    monitor.onSettingsChanged()
+
+    assert [s.listen_ip for s in _FakeEmbedded.instances] == ["0.0.0.0"]
+
+
+def test_lan_toggle_restarts_embedded_server_with_new_listen_ip(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch)
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+
+    state["lan"] = True
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+    first, second = _FakeEmbedded.instances
+    assert first.calls == ["start", "stop"]
+    assert (second.listen_ip, second.port, second.calls) == ("0.0.0.0", 8090, ["start"])
+
+    state["lan"] = False
+    monitor.onSettingsChanged()
+    second, third = _FakeEmbedded.instances[1:]
+    assert second.calls == ["start", "stop"]
+    assert (third.listen_ip, third.calls) == ("127.0.0.1", ["start"])
+
+
+def test_lan_toggle_clears_failed_start_latch(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch)
+    _FakeEmbedded.start_result = False
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+    assert len(_FakeEmbedded.instances) == 1
+
+    state["lan"] = True
+    monitor.onSettingsChanged()
+    assert [s.listen_ip for s in _FakeEmbedded.instances] == ["127.0.0.1", "0.0.0.0"]
 
 
 def test_embedded_start_failure_does_not_raise_and_sync_continues(monkeypatch):
