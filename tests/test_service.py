@@ -376,6 +376,27 @@ def test_public_on_settings_changed_overlays_managed_settings_only(monkeypatch):
     _assert_preserved_unmanaged_fields(payload)
 
 
+def test_builtin_server_keeps_torrents_in_addon_profile(monkeypatch, tmp_path):
+    # The stored path (default /opt/ts/torrents) targets an external server.
+    # Pushed to the built-in server, every chunk write failed and downloads
+    # crawled at KB/s.
+    server = _FakeTorrServer(initial=_REMOTE_CONFIG)
+    monitor = _public_monitor(
+        monkeypatch, server, addon_settings={"s:UseDisk": "true"}
+    )
+    monkeypatch.setattr(service, "builtin_torrserver_active", lambda: True)
+    monkeypatch.setattr(service.kodi, "ADDON_DATA", str(tmp_path))
+
+    monitor.onSettingsChanged()
+
+    sets = [r[2]["sets"] for r in server.requests if r[2].get("action") == "set"]
+    expected = tmp_path / "torrserver" / "torrents"
+    assert [s["TorrentsSavePath"] for s in sets] == [str(expected)]
+    assert sets[0]["UseDisk"] is True
+    assert expected.is_dir()
+    _assert_preserved_unmanaged_fields(sets[0])
+
+
 def test_public_on_settings_changed_skips_write_when_overlay_is_noop(monkeypatch):
     remote = dict(_REMOTE_CONFIG)
     # Every managed s:* field must already match the addon's exported values.

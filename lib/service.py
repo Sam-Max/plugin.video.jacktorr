@@ -83,9 +83,14 @@ class DaemonMonitor(xbmc.Monitor):
         s = kodi.generate_dict_settings(
             self._settings_spec, separator=self._settings_separator
         )[self._settings_prefix]
-        s["TorrentsSavePath"] = assure_unicode(
-            kodi.translatePath(s["TorrentsSavePath"])
-        )
+        if builtin_torrserver_active():
+            # The stored path targets an external server (default
+            # /opt/ts/torrents); the built-in one keeps torrents in the profile.
+            path = os.path.join(server_args(0, False)["data_dir"], "torrents")
+            os.makedirs(path, exist_ok=True)
+        else:
+            path = kodi.translatePath(s["TorrentsSavePath"])
+        s["TorrentsSavePath"] = assure_unicode(path)
         s["CacheSize"] = megabytes_to_bytes(s["CacheSize"])
         return s
 

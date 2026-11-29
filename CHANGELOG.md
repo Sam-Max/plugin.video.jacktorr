@@ -11,6 +11,9 @@ All notable changes to JackTorr are documented in this file.
 - `scripts/build_zips.py` to build the plain and per-architecture addon zips.
 - Experimental, opt-in Linux x86-64 TorrServer uses the verified official executable as a separate process. The plain ZIP downloads the pinned binary on demand; the `linux_x64` ZIP includes it for offline installation.
 
+### Fixed
+- With **Apply settings to TorrServer** and **Use disk** on, the built-in TorrServer received the external server's save path (default `/opt/ts/torrents`), so every chunk write failed and downloads crawled at KB/s. It now saves torrents in the addon profile.
+
 ### Changed
 - The built-in TorrServer starts earlier during Kodi boot.
 - Installs with a non-local server address, a saved login/password or SSL, or on a non-Android platform keep using their external server: the built-in server is switched off once for them.

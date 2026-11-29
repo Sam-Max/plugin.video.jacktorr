@@ -66,7 +66,7 @@ JackTorr talks to TorrServer over its HTTP API. It can start TorrServer itself o
 - **Using an external server instead**: turn **Use built-in TorrServer (Android)** off and fill in the host.
 - **Other platforms**: the setting has no effect; use one of the options below.
 
-The built-in server keeps its data in the addon profile (`torrserver/`) and writes `torrserver.log` there.
+The built-in server keeps its data in the addon profile (`torrserver/`) and writes `torrserver.log` there. With **Use disk** on, it saves torrents in `torrserver/torrents/` in that profile; the **Torrents save path** setting only applies to an external server.
 
 ### Built-in TorrServer (Linux x86-64, experimental)
 
