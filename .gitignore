@@ -2,3 +2,6 @@
 __pycache__/
 # Local Pi runtime state
 .atl/
+
+# Local ODD task tracking (not part of the addon)
+odd/
