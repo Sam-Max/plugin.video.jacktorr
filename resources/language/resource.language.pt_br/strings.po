@@ -587,3 +587,7 @@ msgstr "Habilitar pesquisa Torznab"
 msgctxt "#30271"
 msgid "No results"
 msgstr "Sem resultados"
+
+msgctxt "#30272"
+msgid "Use built-in TorrServer (Android)"
+msgstr ""

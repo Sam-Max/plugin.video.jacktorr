@@ -2,11 +2,38 @@ from lib.kodi import (
     get_int_setting,
     get_boolean_setting,
     get_setting,
+    once,
     set_boolean_setting,
 )
+from lib.os_platform import get_platform_arch
+
+BUILTIN_PLATFORMS = ("android_arm", "android_arm64")
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
+
+
+def builtin_torrserver_enabled():
+    return get_boolean_setting("builtin_torrserver")
+
+
+def builtin_torrserver_supported():
+    return get_platform_arch() in BUILTIN_PLATFORMS
+
+
+def builtin_torrserver_active():
+    return builtin_torrserver_enabled() and builtin_torrserver_supported()
+
+
+@once("builtin_torrserver_migrated")
+def migrate_builtin_torrserver():
+    # Read the raw stored host: the getter is overridden while built-in is active.
+    host = (get_setting("service_host") or "").strip().lower()
+    if host not in LOCAL_HOSTS:
+        set_boolean_setting("builtin_torrserver", False)
 
 
 def get_service_host():
+    if builtin_torrserver_active():
+        return "127.0.0.1"
     return get_setting("service_host")
 
 
@@ -51,14 +78,20 @@ def set_service_enabled(value):
 
 
 def ssl_enabled():
+    if builtin_torrserver_active():
+        return False
     return get_boolean_setting("ssl_connection")
 
 
 def get_username():
+    if builtin_torrserver_active():
+        return ""
     return get_setting("service_login")
 
 
 def get_password():
+    if builtin_torrserver_active():
+        return ""
     return get_setting("service_password")
 
 
