@@ -59,9 +59,9 @@ JackTorr talks to TorrServer over its HTTP API. On Android it can run its own bu
 ### 📦 Built-in TorrServer (Android arm/arm64)
 **Use built-in TorrServer (Android)** is on by default in the Connection settings. On Android arm and arm64 devices JackTorr then starts TorrServer inside Kodi itself and connects to `127.0.0.1` on the configured port; host, SSL, login and password are ignored and greyed out.
 
-- **Where the server comes from**: the `android_arm` / `android_arm64` addon zips include it. With the plain zip, JackTorr downloads the library for your device from the [torrserver-embed](https://github.com/Sam-Max/torrserver-embed) releases on first start and refuses it unless its SHA256 matches the hash pinned in the addon.
+- **Where the server comes from**: the `android_arm` / `android_arm64` addon zips include it. With the plain zip, JackTorr downloads the library for your device from the [torrserver-embed](https://github.com/Sam-Max/torrserver-embed) releases once, refuses it unless its SHA256 matches the hash pinned in the addon, and reuses the saved copy while it still matches.
 - **Already running a TorrServer on that port** (for example the TorrServer app): JackTorr uses it and does not start its own.
-- **Upgrading with a remote server configured**: if your saved host is not local, JackTorr switches the built-in server off once, so your setup keeps working.
+- **Upgrading with a remote server configured**: if your saved host is not local, a login/password or SSL is set, or the device is not Android arm/arm64, JackTorr switches the built-in server off once, so your setup keeps working.
 - **Using an external server instead**: turn **Use built-in TorrServer (Android)** off and fill in the host.
 - **Other platforms**: the setting has no effect; use one of the options below.
 

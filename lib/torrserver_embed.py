@@ -66,13 +66,16 @@ def _text(value):
 
 class EmbeddedTorrServer(object):
     def __init__(self, port, data_dir, log_path, platform_key=None,
-                 manifest=None, http=None):
+                 manifest=None, http=None, abort_requested=None,
+                 download_deadline=300):
         self.port = int(port)
         self.data_dir = data_dir
         self.log_path = log_path
         self.platform_key = platform_key or get_platform_arch()
         self.manifest = manifest
         self.http = http or requests
+        self._abort_requested = abort_requested or (lambda: False)
+        self.download_deadline = download_deadline
         self.started_by_us = False
         self._lib = None
 
@@ -116,7 +119,13 @@ class EmbeddedTorrServer(object):
                 response = self.http.get(url, stream=True, timeout=30)
                 if response.status_code != 200:
                     raise IOError("HTTP %s" % response.status_code)
+                deadline = time.time() + self.download_deadline
                 for chunk in response.iter_content(chunk_size=1024 * 256):
+                    if self._abort_requested():
+                        raise IOError("aborted")
+                    if time.time() > deadline:
+                        raise IOError(
+                            "download exceeded %ss" % self.download_deadline)
                     out.write(chunk)
             actual = _sha256(tmp_path)
             if actual != expected:
@@ -125,7 +134,10 @@ class EmbeddedTorrServer(object):
         except Exception as e:
             if tmp_path and os.path.exists(tmp_path):
                 os.remove(tmp_path)
-            self._fail("download failed: %s" % e)
+            if self._abort_requested():
+                logging.info("Embedded TorrServer: download aborted")
+            else:
+                self._fail("download failed: %s" % e)
             return None
 
     def _install(self, source, move=False):
@@ -145,6 +157,19 @@ class EmbeddedTorrServer(object):
             self._fail("cannot install library: %s" % e)
             return None
 
+    def _cached_installed(self):
+        """Internal copy when it matches the pinned SHA256, else None."""
+        try:
+            entry = (self.manifest or load_manifest())["files"][self.platform_key]
+            expected = (entry.get("sha256") or "").lower()
+            dest = os.path.join(internal_lib_dir(), LIB_NAME)
+            if expected and os.path.isfile(dest) and _sha256(dest) == expected:
+                logging.debug("Embedded TorrServer: using verified copy %s", dest)
+                return dest
+        except Exception:
+            pass
+        return None
+
     # -- public API --------------------------------------------------------
     def start(self, timeout=30):
         if self._echo_ok():
@@ -154,8 +179,11 @@ class EmbeddedTorrServer(object):
 
         bundled = os.path.join(kodi.ADDON_PATH, "resources", "bin", self.platform_key, LIB_NAME)
         downloaded = None
+        cached = self._cached_installed()
         if os.path.isfile(bundled):
             source = bundled
+        elif cached:
+            source = cached
         else:
             downloaded = self._download()
             if downloaded is None:
@@ -185,6 +213,9 @@ class EmbeddedTorrServer(object):
 
         deadline = time.time() + timeout
         while True:
+            if self._abort_requested():
+                logging.info("Embedded TorrServer: start aborted")
+                return False
             if self._echo_ok():
                 logging.info("Embedded TorrServer started on port %d", self.port)
                 return True
