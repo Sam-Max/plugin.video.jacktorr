@@ -195,8 +195,7 @@ class DaemonMonitor(xbmc.Monitor):
             if builtin_torrserver_active():
                 port = get_port()
                 platform_key = builtin_platform()
-                linux = platform_key == "linux_x64"
-                args = server_args(port, not linux and builtin_torrserver_lan_enabled())
+                args = server_args(port, builtin_torrserver_lan_enabled())
                 listen_ip = args["listen_ip"]
                 if self._embedded is not None and (
                     self._embedded_port != port
@@ -208,9 +207,8 @@ class DaemonMonitor(xbmc.Monitor):
                     or self._embedded_failed_listen_ip != listen_ip
                 ) and self._embedded is None:
                     self._embedded_failed_port = None
-                    if linux:
+                    if platform_key == "linux_x64":
                         from lib.torrserver_linux import LinuxTorrServer
-                        args.pop("listen_ip")
                         server = LinuxTorrServer(abort_requested=self.abortRequested, **args)
                     else:
                         server = EmbeddedTorrServer(

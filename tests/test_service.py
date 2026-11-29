@@ -583,19 +583,20 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     return monitor, state
 
 
-def test_monitor_uses_linux_backend_and_ignores_android_lan_setting(monkeypatch):
+@pytest.mark.parametrize("lan, listen_ip", [(False, "127.0.0.1"), (True, "0.0.0.0")])
+def test_monitor_uses_linux_backend_and_honours_lan(monkeypatch, lan, listen_ip):
     from lib import torrserver_linux
 
     monitor, state = _embedded_monitor(monkeypatch)
-    state["lan"] = True
-    owned = MagicMock(listen_ip="127.0.0.1")
+    state["lan"] = lan
+    owned = MagicMock(listen_ip=listen_ip)
     constructor = MagicMock(return_value=owned)
     monkeypatch.setattr(service, "builtin_platform", lambda: "linux_x64")
     monkeypatch.setattr(torrserver_linux, "LinuxTorrServer", constructor)
     monitor.onSettingsChanged()
     monitor.onSettingsChanged()
     constructor.assert_called_once()
-    assert "listen_ip" not in constructor.call_args.kwargs
+    assert constructor.call_args.kwargs["listen_ip"] == listen_ip
     owned.start.assert_called_once()
     assert _FakeEmbedded.instances == []
     state["active"] = False

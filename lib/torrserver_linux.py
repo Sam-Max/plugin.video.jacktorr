@@ -16,9 +16,11 @@ DOWNLOAD_DEADLINE = 120
 
 
 class LinuxTorrServer:
-    listen_ip = LOOPBACK
-
-    def __init__(self, port, data_dir, log_path, abort_requested=None):
+    def __init__(self, port, data_dir, log_path, abort_requested=None,
+                 listen_ip=LOOPBACK):
+        # 0.0.0.0 with "Allow access from other devices (LAN)"; JackTorr
+        # itself always talks to 127.0.0.1.
+        self.listen_ip = listen_ip
         self.port = int(port)
         self.data_dir = data_dir
         self.log_path = log_path
@@ -112,7 +114,7 @@ class LinuxTorrServer:
             launcher = os.path.join(kodi.ADDON_PATH, "lib", "torrserver_linux_exec.py")
             # System Python is intentional: sys.executable in Kodi is not Python.
             argv = ["/usr/bin/python3", "-I", launcher, str(os.getpid()), binary,
-                    "--ip", LOOPBACK, "--port", str(self.port), "--path", self.data_dir,
+                    "--ip", self.listen_ip, "--port", str(self.port), "--path", self.data_dir,
                     "--logpath", self.log_path]
             env = {key: value for key, value in os.environ.items() if not key.startswith("TS_")}
             self._process = subprocess.Popen(

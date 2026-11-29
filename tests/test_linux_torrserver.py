@@ -94,6 +94,22 @@ def test_reuses_a_running_local_server_and_never_stops_it(backend, monkeypatch):
     server.stop()
 
 
+def test_lan_listens_on_all_interfaces(backend, monkeypatch):
+    server, _, linux = backend
+    lan = linux.LinuxTorrServer(5665, server.data_dir, server.log_path, listen_ip="0.0.0.0")
+    monkeypatch.setattr(lan, "_port_occupied", lambda: False)
+    monkeypatch.setattr(lan, "_echo_ok", lambda: True)
+    spawn = MagicMock()
+    spawn.return_value.poll.return_value = None
+    monkeypatch.setattr(linux.subprocess, "Popen", spawn)
+
+    assert lan.start()
+    argv = spawn.call_args.args[0]
+    assert argv[argv.index("--ip") + 1] == "0.0.0.0"
+    assert lan.listen_ip == "0.0.0.0"
+    assert server.listen_ip == "127.0.0.1"  # loopback stays the default
+
+
 @pytest.mark.parametrize("failure", ["tampered", "occupied"])
 def test_rejects_bad_asset_or_occupied_port_without_spawning(backend, monkeypatch, failure):
     server, binary, linux = backend
