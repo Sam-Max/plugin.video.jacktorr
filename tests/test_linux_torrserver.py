@@ -33,15 +33,15 @@ def backend(tmp_path, monkeypatch):
     return server, binary, linux
 
 
-def test_linux_is_explicit_opt_in(monkeypatch):
+def test_linux_follows_the_single_builtin_toggle(monkeypatch):
     monkeypatch.setattr(settings, "get_platform_arch", lambda: "linux_x64")
     monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
-    flags = {"builtin_torrserver": True}
+    flags = {"builtin_torrserver_linux": True}  # hidden pilot toggle: ignored
     monkeypatch.setattr(settings, "get_boolean_setting", lambda key: flags.get(key, False))
     monkeypatch.setattr(settings, "get_setting", lambda key: {"service_host": "remote", "service_login": "user"}.get(key, ""))
     assert not settings.builtin_torrserver_active()
     assert (settings.get_service_host(), settings.get_username()) == ("remote", "user")
-    flags["builtin_torrserver_linux"] = True
+    flags["builtin_torrserver"] = True
     assert settings.builtin_torrserver_active()
     assert (settings.get_service_host(), settings.get_username(), settings.ssl_enabled()) == ("127.0.0.1", "", False)
     monkeypatch.setattr(settings.platform, "machine", lambda: "riscv64")
@@ -81,6 +81,19 @@ def test_launch_verified_copy_on_loopback_and_stop_owned_child(backend, monkeypa
     assert not server.started_by_us
 
 
+def test_reuses_a_running_local_server_and_never_stops_it(backend, monkeypatch):
+    # On by default, the built-in mode can meet a TorrServer the user already
+    # runs locally on the same port: use it, like the Android launcher does.
+    server, _, linux = backend
+    monkeypatch.setattr(server, "_port_occupied", lambda: True)
+    monkeypatch.setattr(kodi, "notification", lambda message: pytest.fail(message))
+    monkeypatch.setattr(linux.subprocess, "Popen", lambda *a, **k: pytest.fail("spawned"))
+
+    assert server.start()
+    assert not server.started_by_us
+    server.stop()
+
+
 @pytest.mark.parametrize("failure", ["tampered", "occupied"])
 def test_rejects_bad_asset_or_occupied_port_without_spawning(backend, monkeypatch, failure):
     server, binary, linux = backend
@@ -88,8 +101,9 @@ def test_rejects_bad_asset_or_occupied_port_without_spawning(backend, monkeypatc
     monkeypatch.setattr(linux.subprocess, "Popen", lambda *a, **k: pytest.fail("spawned"))
     if failure == "tampered":
         monkeypatch.setattr(linux, "load_manifest", lambda: {"files": {"linux_x64": {"sha256": "a" * 64}}})
-    else:
+    else:  # occupied by something that is not TorrServer
         monkeypatch.setattr(server, "_port_occupied", lambda: True)
+        monkeypatch.setattr(server, "_echo_ok", lambda: False)
     assert not server.start()
     assert not server.started_by_us
     server.stop()

@@ -101,6 +101,10 @@ class LinuxTorrServer:
             if self._abort_requested():
                 return False
             if self._port_occupied():
+                if self._echo_ok():
+                    # Someone else's TorrServer: use it, never stop it.
+                    logging.info("Built-in Linux TorrServer: reusing server on port %d", self.port)
+                    return True
                 raise OSError("port %d is already in use" % self.port)
             binary = self._install()
             if self._abort_requested():

@@ -9,19 +9,31 @@ from lib.kodi import (
 )
 from lib.os_platform import get_platform_arch
 
-BUILTIN_PLATFORMS = ("android_arm", "android_arm64")
+ANDROID_PLATFORMS = ("android_arm", "android_arm64")
+BUILTIN_PLATFORMS = ANDROID_PLATFORMS + ("linux_x64",)
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 
 
-def linux_builtin_supported():
-    return get_platform_arch() == "linux_x64" and platform.machine().lower() in (
-        "x86_64", "amd64",
-    )
+def detected_builtin_platform():
+    """Built-in platform key for this device, or None when unsupported."""
+    arch = get_platform_arch()
+    if arch in ANDROID_PLATFORMS:
+        return arch
+    # os_platform reports any 64-bit Linux CPU that is not ARM as x64.
+    if arch == "linux_x64" and platform.machine().lower() in ("x86_64", "amd64"):
+        return arch
+    return None
+
+
+def builtin_platform():
+    """The platform chosen in settings, or the detected one for "Auto"."""
+    choice = (get_setting("builtin_torrserver_platform") or "").strip()
+    if choice in BUILTIN_PLATFORMS:
+        return choice
+    return detected_builtin_platform()
 
 
 def builtin_torrserver_enabled():
-    if linux_builtin_supported():
-        return get_boolean_setting("builtin_torrserver_linux")
     return get_boolean_setting("builtin_torrserver")
 
 
@@ -30,7 +42,7 @@ def builtin_torrserver_lan_enabled():
 
 
 def builtin_torrserver_supported():
-    return get_platform_arch() in BUILTIN_PLATFORMS or linux_builtin_supported()
+    return builtin_platform() is not None
 
 
 def builtin_torrserver_active():
@@ -41,20 +53,32 @@ def _is_true(value):
     return str(value).strip().lower() == "true"
 
 
-@once("builtin_torrserver_migrated")
 def migrate_builtin_torrserver():
+    _migrate_builtin_default()
+    _migrate_pilot_linux_toggle()
+
+
+@once("builtin_torrserver_migrated")
+def _migrate_builtin_default():
     # Read the raw stored host: the getter is overridden while built-in is active.
     # Stay external when the saved setup could not work built-in: remote host,
     # unsupported platform, or credentials/SSL (ignored while built-in is on).
     host = (get_setting("service_host") or "").strip().lower()
     if (
         host not in LOCAL_HOSTS
-        or get_platform_arch() not in BUILTIN_PLATFORMS
+        or not builtin_torrserver_supported()
         or (get_setting("service_login") or "").strip()
         or (get_setting("service_password") or "").strip()
         or _is_true(get_setting("ssl_connection"))
     ):
         set_boolean_setting("builtin_torrserver", False)
+
+
+@once("builtin_torrserver_linux_migrated")
+def _migrate_pilot_linux_toggle():
+    # Linux pilot builds had a separate toggle; keep the user's choice.
+    if get_boolean_setting("builtin_torrserver_linux"):
+        set_boolean_setting("builtin_torrserver", True)
 
 
 def get_service_host():

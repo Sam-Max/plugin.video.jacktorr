@@ -2,14 +2,14 @@
 <settings>
     <category label="30086">
         <setting id="builtin_torrserver" type="bool" label="30272" default="true"/>
-        <setting id="builtin_torrserver_lan" type="bool" label="30273" default="false" enable="eq(-1,true)"/>
+        <setting id="builtin_torrserver_platform" type="select" label="30275" values="Auto|android_arm|android_arm64|linux_x64" default="Auto" enable="eq(-1,true)"/>
+        <setting id="builtin_torrserver_lan" type="bool" label="30273" default="false" enable="eq(-2,true)"/>
         <setting id="service_enabled" type="bool" label="30059" default="true"/>
-        <setting id="service_host" type="text" label="30060" default="127.0.0.1" enable="eq(-3,false)"/>
+        <setting id="service_host" type="text" label="30060" default="127.0.0.1" enable="eq(-4,false)"/>
         <setting id="service_port" type="number" label="30001" default="5665"/>
-        <setting id="ssl_connection" type="bool" label="30031" default="false" enable="eq(-5,false)"/>
-        <setting id="service_login" label="30005" type="text" default="" enable="eq(-6,false)"/>
-        <setting id="service_password" label="30006" type="text" option="hidden" default="" enable="eq(-7,false)"/>
-        <setting id="builtin_torrserver_linux" type="bool" label="30274" default="false" visible="System.Platform.Linux + !System.Platform.Android"/>
+        <setting id="ssl_connection" type="bool" label="30031" default="false" enable="eq(-6,false)"/>
+        <setting id="service_login" label="30005" type="text" default="" enable="eq(-7,false)"/>
+        <setting id="service_password" label="30006" type="text" option="hidden" default="" enable="eq(-8,false)"/>
     </category>
     <category label="30087">
         <setting id="files_order" type="enum" label="30064" default="0" lvalues="30065|30066|30067"/>
@@ -28,6 +28,8 @@
     <category label="30089">
         <setting id="migrated" type="bool" visible="false" default="false"/>
         <setting id="builtin_torrserver_migrated" type="bool" visible="false" default="false"/>
+        <setting id="builtin_torrserver_linux" type="bool" visible="false" default="false"/>
+        <setting id="builtin_torrserver_linux_migrated" type="bool" visible="false" default="false"/>
     </category>
     <category label="30090">
         <setting id="apply_settings_to_torrserver" type="bool" label="30085" default="false"/>

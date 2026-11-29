@@ -567,7 +567,7 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     }
     monkeypatch.setattr(service, "builtin_torrserver_lan_enabled", lambda: state["lan"])
     monkeypatch.setattr(service, "EmbeddedTorrServer", _FakeEmbedded)
-    monkeypatch.setattr(service, "linux_builtin_supported", lambda: False)
+    monkeypatch.setattr(service, "builtin_platform", lambda: "android_arm")
     monkeypatch.setattr(service, "builtin_torrserver_active", lambda: state["active"])
     monkeypatch.setattr(service, "builtin_torrserver_enabled", lambda: state["enabled"])
     monkeypatch.setattr(
@@ -590,7 +590,7 @@ def test_monitor_uses_linux_backend_and_ignores_android_lan_setting(monkeypatch)
     state["lan"] = True
     owned = MagicMock(listen_ip="127.0.0.1")
     constructor = MagicMock(return_value=owned)
-    monkeypatch.setattr(service, "linux_builtin_supported", lambda: True)
+    monkeypatch.setattr(service, "builtin_platform", lambda: "linux_x64")
     monkeypatch.setattr(torrserver_linux, "LinuxTorrServer", constructor)
     monitor.onSettingsChanged()
     monitor.onSettingsChanged()

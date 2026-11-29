@@ -40,7 +40,7 @@
     - Select `Install from zip file`. (Ensure "Unknown Sources" is enabled).
     - Locate and select the downloaded file.
     
-**NOTE**: On Android (arm and arm64) JackTorr can run a built-in [TorrServer](https://github.com/YouROK/TorrServer), so no separate install is needed (see [Server Setup](#-server-setup)). On Linux x86-64, the experimental built-in mode can download TorrServer or use the executable included in the `linux_x64` ZIP. Other platforms need an external server configured in the addon settings.
+**NOTE**: On Android (arm and arm64) and Linux x86-64 JackTorr can run a built-in [TorrServer](https://github.com/YouROK/TorrServer), so no separate install is needed (see [Server Setup](#-server-setup)). Other platforms need an external server configured in the addon settings.
 
 ### Search Menu Settings
 
@@ -54,27 +54,21 @@ When a search returns no results, the addon checks whether the provider is actua
 
 ## Server Setup
 
-JackTorr talks to TorrServer over its HTTP API. It can start TorrServer itself on Android arm/arm64 and, experimentally, on Linux x86-64.
+JackTorr talks to TorrServer over its HTTP API. It can start TorrServer itself on Android arm/arm64 and Linux x86-64.
 
-### 📦 Built-in TorrServer (Android arm/arm64)
-**Use built-in TorrServer (Android)** is on by default in the Connection settings. On Android arm and arm64 devices JackTorr then starts TorrServer inside Kodi itself and connects to `127.0.0.1` on the configured port; host, SSL, login and password are ignored and greyed out.
+### 📦 Built-in TorrServer (Android arm/arm64, Linux x86-64)
+**Use built-in TorrServer** is on by default in the Connection settings. On supported devices JackTorr then starts TorrServer itself and connects to `127.0.0.1` on the configured port; host, SSL, login and password are ignored and greyed out.
 
-- **Where the server comes from**: the `android_arm` / `android_arm64` addon zips include it. With the plain zip, JackTorr downloads the library for your device from the [torrserver-embed](https://github.com/Sam-Max/torrserver-embed) releases once, refuses it unless its SHA256 matches the hash pinned in the addon, and reuses the saved copy while it still matches.
-- **Already running a TorrServer on that port** (for example the TorrServer app): JackTorr uses it and does not start its own.
-- **Upgrading with a remote server configured**: if your saved host is not local, a login/password or SSL is set, or the device is not Android arm/arm64, JackTorr switches the built-in server off once, so your setup keeps working.
-- **Allow access from other devices (LAN)**: off by default, so the built-in server listens on `127.0.0.1` only. When on, it listens on all interfaces and other devices can use it at `http://<device-ip>:<port>`. The built-in server has no password, so anyone on your network can use it. JackTorr itself still connects through `127.0.0.1`; changing the option restarts the built-in server.
-- **Using an external server instead**: turn **Use built-in TorrServer (Android)** off and fill in the host.
+- **Built-in TorrServer platform**: `Auto` (default) detects the device. Choose `android_arm`, `android_arm64` or `linux_x64` only if detection picks the wrong one, for example a 32-bit Kodi on an arm64 device needs `android_arm`. Restart Kodi after changing it.
+- **How it runs**: on Android, TorrServer runs inside Kodi as a library from [torrserver-embed](https://github.com/Sam-Max/torrserver-embed). On Linux, JackTorr runs the [official MatriX.152 executable](https://github.com/YouROK/TorrServer/releases/tag/MatriX.152) as a separate process, stops only the process it started, and needs `/usr/bin/python3` and an executable filesystem for the addon profile.
+- **Where the server comes from**: the `android_arm`, `android_arm64` and `linux_x64` addon zips include it and work offline. With the plain zip, JackTorr downloads the file for your platform once, refuses it unless its SHA256 matches the hash pinned in the addon, and reuses the saved copy while it still matches. If a bundled file is corrupt, JackTorr refuses to run it instead of downloading a replacement. On Linux the download must finish within 120 seconds; on slow connections use the `linux_x64` zip.
+- **Already running a TorrServer on that port** (for example the TorrServer app, or your own TorrServer on Linux): JackTorr uses it and does not start or stop it.
+- **Upgrading with a remote server configured**: if your saved host is not local, a login/password or SSL is set, or the device is not supported, JackTorr switches the built-in server off once, so your setup keeps working.
+- **Allow access from other devices (LAN)**: Android only. Off by default, so the built-in server listens on `127.0.0.1` only. When on, it listens on all interfaces and other devices can use it at `http://<device-ip>:<port>`. The built-in server has no password, so anyone on your network can use it. JackTorr itself still connects through `127.0.0.1`; changing the option restarts the built-in server. On Linux the server always listens on `127.0.0.1` only.
+- **Using an external server instead**: turn **Use built-in TorrServer** off and fill in the host.
 - **Other platforms**: the setting has no effect; use one of the options below.
 
 The built-in server keeps its data in the addon profile (`torrserver/`) and writes `torrserver.log` there. With **Use disk** on, it saves torrents in `torrserver/torrents/` in that profile; the **Torrents save path** setting only applies to an external server.
-
-### Built-in TorrServer (Linux x86-64, experimental)
-
-1. Install the plain ZIP (requires internet on first use) or the `linux_x64` ZIP (works offline), then open JackTorr's **Connection** settings.
-2. Enable **Use built-in TorrServer (Linux x86-64, experimental)**, choose an unused port, and restart Kodi.
-3. Test a torrent from JackTorr. To go back to your external server, turn the Linux option off and restart Kodi. Existing connection settings are preserved.
-
-JackTorr uses the [official MatriX.152 executable](https://github.com/YouROK/TorrServer/releases/tag/MatriX.152). It checks the bundled executable first, then a local copy, and downloads the pinned release only if neither is available and valid. It checks the SHA-256 before running the executable and only stops the process it starts. If the bundled executable is corrupt, it refuses to run rather than silently downloading a replacement. The HTTP API is loopback-only. The pilot requires `/usr/bin/python3` and an executable filesystem for the addon profile. TorrServer data and `torrserver.log` are in that profile. Jacktook's Android-specific connection override does not cover this Linux mode.
 
 ### 📱 Android (TorrServer app)
 If you prefer a separate app on Android-based devices (including Android TV/Nvidia Shield), install the official TorrServer APK:

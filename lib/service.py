@@ -19,7 +19,7 @@ from lib.settings import (
     migrate_builtin_torrserver,
     get_password,
     get_port,
-    linux_builtin_supported,
+    builtin_platform,
     get_service_host,
     get_username,
     apply_settings_to_torrserver,
@@ -194,7 +194,8 @@ class DaemonMonitor(xbmc.Monitor):
         try:
             if builtin_torrserver_active():
                 port = get_port()
-                linux = linux_builtin_supported()
+                platform_key = builtin_platform()
+                linux = platform_key == "linux_x64"
                 args = server_args(port, not linux and builtin_torrserver_lan_enabled())
                 listen_ip = args["listen_ip"]
                 if self._embedded is not None and (
@@ -212,7 +213,11 @@ class DaemonMonitor(xbmc.Monitor):
                         args.pop("listen_ip")
                         server = LinuxTorrServer(abort_requested=self.abortRequested, **args)
                     else:
-                        server = EmbeddedTorrServer(abort_requested=self.abortRequested, **args)
+                        server = EmbeddedTorrServer(
+                            abort_requested=self.abortRequested,
+                            platform_key=platform_key,
+                            **args
+                        )
                     # Keep a server we started even if it never became
                     # ready, so abort, toggles and port changes still stop it
                     # and it is not started a second time.
