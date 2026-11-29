@@ -10,7 +10,12 @@ import xbmc
 import xbmcgui
 
 from lib import kodi
+from lib.torrserver_embed import EmbeddedTorrServer
 from lib.settings import (
+    builtin_torrserver_active,
+    builtin_torrserver_enabled,
+    builtin_torrserver_supported,
+    migrate_builtin_torrserver,
     get_password,
     get_port,
     get_service_host,
@@ -37,6 +42,10 @@ class DaemonMonitor(xbmc.Monitor):
 
     settings_name = "settings.json"
     log_name = "torrserver.log"
+
+    _embedded = None
+    _embedded_port = None
+    _unsupported_logged = False
 
     def __init__(self):
         super(DaemonMonitor, self).__init__()
@@ -160,8 +169,49 @@ class DaemonMonitor(xbmc.Monitor):
 
         return True
 
+    def _stop_embedded_server(self):
+        server, self._embedded = self._embedded, None
+        if server is not None:
+            server.stop()
+
+    def _sync_embedded_server(self):
+        """Start, stop or restart the in-process TorrServer to match settings.
+        Never raises: EmbeddedTorrServer reports start failures itself."""
+        try:
+            if builtin_torrserver_active():
+                port = get_port()
+                if self._embedded is not None and self._embedded_port != port:
+                    self._stop_embedded_server()
+                if self._embedded is None:
+                    server = EmbeddedTorrServer(
+                        port,
+                        os.path.join(kodi.ADDON_DATA, "torrserver"),
+                        self._log_path,
+                    )
+                    # Keep a server we started even if it never became
+                    # ready, so abort, toggles and port changes still stop it
+                    # and it is not started a second time.
+                    if server.start() or server.started_by_us:
+                        self._embedded = server
+                        self._embedded_port = port
+            else:
+                self._stop_embedded_server()
+                if (
+                    builtin_torrserver_enabled()
+                    and not builtin_torrserver_supported()
+                    and not self._unsupported_logged
+                ):
+                    self._unsupported_logged = True
+                    logging.info(
+                        "Built-in TorrServer is only available on Android "
+                        "arm/arm64; using the external server settings"
+                    )
+        except Exception:
+            logging.exception("Failed syncing the built-in TorrServer")
+
     def onSettingsChanged(self):
         with self._lock:
+            self._sync_embedded_server()
             enabled = service_enabled()
             if enabled != self._enabled:
                 self._enabled = enabled
@@ -170,6 +220,8 @@ class DaemonMonitor(xbmc.Monitor):
                 self._update_daemon_settings()
 
     def start(self):
+        # onSettingsChanged() also starts the built-in server, before the
+        # settings sync, so it is attempted exactly once at boot.
         try:
             self.onSettingsChanged()
         except DaemonTimeoutError:
@@ -179,6 +231,8 @@ class DaemonMonitor(xbmc.Monitor):
         # immediately after the initial sync and no later setting change reaches
         # the daemon.
         self.waitForAbort()
+        with self._lock:
+            self._stop_embedded_server()
 
 
 @kodi.once("migrated")
@@ -190,5 +244,6 @@ def handle_first_run():
 
 def run():
     kodi.set_logger()
+    migrate_builtin_torrserver()
     handle_first_run()
     DaemonMonitor().start()

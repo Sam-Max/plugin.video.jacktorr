@@ -464,6 +464,7 @@ def test_public_callback_never_writes_rejected_remote_config(monkeypatch, payloa
 
 def test_start_syncs_then_waits_for_abort():
     monitor = _monitor()
+    monitor._lock = threading.Lock()
     monitor.onSettingsChanged = MagicMock()
     monitor.waitForAbort = MagicMock()
 
@@ -508,3 +509,187 @@ def test_update_daemon_settings_refreshes_connection_before_gate(monkeypatch):
     assert monitor._update_daemon_settings() is True
     assert calls == ["refresh", "gate"]
     monitor._get_daemon_settings.assert_not_called()
+
+
+class _FakeEmbedded:
+    instances = []
+    start_result = True
+
+    def __init__(self, port, data_dir, log_path, **_kwargs):
+        self.port = port
+        self.data_dir = data_dir
+        self.log_path = log_path
+        self.calls = []
+        _FakeEmbedded.instances.append(self)
+
+    started_by_us_on_failure = False
+
+    def start(self, timeout=30):
+        self.calls.append("start")
+        self.started_by_us = (
+            _FakeEmbedded.start_result or _FakeEmbedded.started_by_us_on_failure
+        )
+        return _FakeEmbedded.start_result
+
+    def stop(self):
+        self.calls.append("stop")
+
+
+def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, port=8090):
+    _FakeEmbedded.instances = []
+    _FakeEmbedded.start_result = True
+    _FakeEmbedded.started_by_us_on_failure = False
+    state = {"active": active, "enabled": enabled, "supported": supported, "port": port}
+    monkeypatch.setattr(service, "EmbeddedTorrServer", _FakeEmbedded)
+    monkeypatch.setattr(service, "builtin_torrserver_active", lambda: state["active"])
+    monkeypatch.setattr(service, "builtin_torrserver_enabled", lambda: state["enabled"])
+    monkeypatch.setattr(
+        service, "builtin_torrserver_supported", lambda: state["supported"]
+    )
+    monkeypatch.setattr(service, "get_port", lambda: state["port"])
+    monkeypatch.setattr(service, "service_enabled", lambda: True)
+    monitor = _monitor()
+    monitor._lock = threading.Lock()
+    monitor._enabled = None
+    monitor._log_path = "/data/torrserver.log"
+    monitor._update_daemon_settings = MagicMock(return_value=True)
+    return monitor, state
+
+
+def test_run_migrates_before_first_run_dialog(monkeypatch):
+    calls = []
+    monkeypatch.setattr(service.kodi, "set_logger", lambda: calls.append("logger"))
+    monkeypatch.setattr(
+        service, "migrate_builtin_torrserver", lambda: calls.append("migrate")
+    )
+    monkeypatch.setattr(service, "handle_first_run", lambda: calls.append("first_run"))
+    monkeypatch.setattr(
+        service,
+        "DaemonMonitor",
+        lambda: types.SimpleNamespace(start=lambda: calls.append("start")),
+    )
+
+    service.run()
+
+    assert calls == ["logger", "migrate", "first_run", "start"]
+
+
+def test_start_runs_embedded_server_and_stops_after_abort(monkeypatch):
+    monitor, _state = _embedded_monitor(monkeypatch)
+    order = []
+    monitor._update_daemon_settings = MagicMock(
+        side_effect=lambda: order.append("sync") or True
+    )
+
+    def wait():
+        order.append("wait")
+        assert _FakeEmbedded.instances[0].calls == ["start"]
+
+    monitor.waitForAbort = wait
+
+    monitor.start()
+
+    server = _FakeEmbedded.instances[0]
+    assert server.port == 8090
+    assert server.data_dir == service.os.path.join(service.kodi.ADDON_DATA, "torrserver")
+    assert server.log_path == "/data/torrserver.log"
+    assert server.calls == ["start", "stop"]
+    assert order == ["sync", "wait"]
+
+
+def test_start_attempts_a_failing_embedded_server_once(monkeypatch):
+    # A failed start at boot (e.g. refused download) must not be retried
+    # immediately: one attempt, one notification, one download.
+    monitor, _state = _embedded_monitor(monkeypatch)
+    _FakeEmbedded.start_result = False
+    monitor.waitForAbort = MagicMock()
+
+    monitor.start()
+
+    assert len(_FakeEmbedded.instances) == 1
+    monitor._update_daemon_settings.assert_called_once_with()
+
+
+def test_readiness_timeout_keeps_started_server_for_stop(monkeypatch):
+    # TSStart succeeded but /echo never answered: the server is ours and must
+    # still be stopped on abort, and must not be started a second time.
+    monitor, _state = _embedded_monitor(monkeypatch)
+    _FakeEmbedded.start_result = False
+    _FakeEmbedded.started_by_us_on_failure = True
+    monitor.waitForAbort = MagicMock(side_effect=monitor.onSettingsChanged)
+
+    monitor.start()
+
+    assert len(_FakeEmbedded.instances) == 1
+    assert _FakeEmbedded.instances[0].calls == ["start", "stop"]
+
+
+def test_start_does_not_run_embedded_server_when_inactive(monkeypatch):
+    monitor, _state = _embedded_monitor(monkeypatch, active=False, enabled=False)
+    monitor.waitForAbort = MagicMock()
+
+    monitor.start()
+
+    assert _FakeEmbedded.instances == []
+    monitor._update_daemon_settings.assert_called_once_with()
+    monitor.waitForAbort.assert_called_once_with()
+
+
+def test_unsupported_platform_logs_info_once(monkeypatch, caplog):
+    monitor, _state = _embedded_monitor(
+        monkeypatch, active=False, enabled=True, supported=False
+    )
+
+    with caplog.at_level(logging.INFO):
+        monitor.onSettingsChanged()
+        monitor.onSettingsChanged()
+
+    records = [r for r in caplog.records if "Android arm/arm64" in r.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == logging.INFO
+    assert _FakeEmbedded.instances == []
+    assert monitor._update_daemon_settings.call_count == 2
+
+
+def test_runtime_toggle_starts_and_stops_embedded_server(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch, active=False, enabled=False)
+
+    monitor.onSettingsChanged()
+    assert _FakeEmbedded.instances == []
+
+    state.update(active=True, enabled=True)
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+    assert len(_FakeEmbedded.instances) == 1
+    assert _FakeEmbedded.instances[0].calls == ["start"]
+
+    state.update(active=False, enabled=False)
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+    assert _FakeEmbedded.instances[0].calls == ["start", "stop"]
+    assert monitor._update_daemon_settings.call_count == 5
+
+
+def test_port_change_restarts_embedded_server_on_new_port(monkeypatch):
+    monitor, state = _embedded_monitor(monkeypatch, port=8090)
+    monitor.onSettingsChanged()
+
+    state["port"] = 9000
+    monitor.onSettingsChanged()
+
+    first, second = _FakeEmbedded.instances
+    assert first.calls == ["start", "stop"]
+    assert second.port == 9000
+    assert second.calls == ["start"]
+
+
+def test_embedded_start_failure_does_not_raise_and_sync_continues(monkeypatch):
+    monitor, _state = _embedded_monitor(monkeypatch)
+    _FakeEmbedded.start_result = False
+    monitor.waitForAbort = MagicMock()
+
+    monitor.start()
+    monitor.onSettingsChanged()
+
+    monitor.waitForAbort.assert_called_once_with()
+    assert monitor._update_daemon_settings.call_count == 2
