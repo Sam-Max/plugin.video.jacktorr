@@ -86,7 +86,7 @@ def early(env, monkeypatch):
     monkeypatch.setattr(kodi, "set_logger", lambda: None)
     monkeypatch.setattr(kodi, "ADDON_DATA", str(env.data.parent))
     monkeypatch.setattr(te, "load_manifest", lambda path=None: manifest())
-    monkeypatch.setattr(te, "get_platform_arch", lambda: KEY)
+    monkeypatch.setattr(te, "builtin_platform", lambda: KEY)
     monkeypatch.setattr(
         te, "socket_echo_ok", lambda port, timeout=1.0: env.http.echo is True)
     monkeypatch.setattr(te.xbmc, "Monitor", lambda: types_monitor, raising=False)

@@ -1,3 +1,5 @@
+import platform
+
 from lib.kodi import (
     get_int_setting,
     get_boolean_setting,
@@ -7,8 +9,28 @@ from lib.kodi import (
 )
 from lib.os_platform import get_platform_arch
 
-BUILTIN_PLATFORMS = ("android_arm", "android_arm64")
+ANDROID_PLATFORMS = ("android_arm", "android_arm64")
+BUILTIN_PLATFORMS = ANDROID_PLATFORMS + ("linux_x64",)
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
+
+
+def detected_builtin_platform():
+    """Built-in platform key for this device, or None when unsupported."""
+    arch = get_platform_arch()
+    if arch in ANDROID_PLATFORMS:
+        return arch
+    # os_platform reports any 64-bit Linux CPU that is not ARM as x64.
+    if arch == "linux_x64" and platform.machine().lower() in ("x86_64", "amd64"):
+        return arch
+    return None
+
+
+def builtin_platform():
+    """The platform chosen in settings, or the detected one for "Auto"."""
+    choice = (get_setting("builtin_torrserver_platform") or "").strip()
+    if choice in BUILTIN_PLATFORMS:
+        return choice
+    return detected_builtin_platform()
 
 
 def builtin_torrserver_enabled():
@@ -20,7 +42,7 @@ def builtin_torrserver_lan_enabled():
 
 
 def builtin_torrserver_supported():
-    return get_platform_arch() in BUILTIN_PLATFORMS
+    return builtin_platform() is not None
 
 
 def builtin_torrserver_active():
@@ -31,8 +53,14 @@ def _is_true(value):
     return str(value).strip().lower() == "true"
 
 
-@once("builtin_torrserver_migrated")
 def migrate_builtin_torrserver():
+    upgrading = get_boolean_setting("builtin_torrserver_migrated")
+    _migrate_builtin_default()
+    _migrate_linux_to_single_toggle(upgrading)
+
+
+@once("builtin_torrserver_migrated")
+def _migrate_builtin_default():
     # Read the raw stored host: the getter is overridden while built-in is active.
     # Stay external when the saved setup could not work built-in: remote host,
     # unsupported platform, or credentials/SSL (ignored while built-in is on).
@@ -45,6 +73,19 @@ def migrate_builtin_torrserver():
         or _is_true(get_setting("ssl_connection"))
     ):
         set_boolean_setting("builtin_torrserver", False)
+
+
+@once("builtin_torrserver_linux_migrated")
+def _migrate_linux_to_single_toggle(upgrading):
+    # Before the single toggle, Linux ignored builtin_torrserver (the Android
+    # toggle) and only the pilot's builtin_torrserver_linux could turn the
+    # built-in server on. Carry that result over, on or off, so an upgrade
+    # never switches a Linux install away from its external server. Fresh
+    # installs keep the default from _migrate_builtin_default().
+    if upgrading and detected_builtin_platform() == "linux_x64":
+        set_boolean_setting(
+            "builtin_torrserver", get_boolean_setting("builtin_torrserver_linux")
+        )
 
 
 def get_service_host():

@@ -117,12 +117,48 @@ def test_connection_fields_are_disabled_while_builtin_is_true():
 def test_lan_setting_follows_builtin_and_defaults_to_false():
     settings_ = _connection_category().findall("setting")
     ids = [s.get("id") for s in settings_]
-    lan = settings_[ids.index("builtin_torrserver") + 1]
+    lan = settings_[ids.index("builtin_torrserver") + 2]
 
     assert lan.get("id") == "builtin_torrserver_lan"
     assert lan.get("type") == "bool"
     assert lan.get("default") == "false"
-    assert lan.get("enable") == "eq(-1,true)"
+    assert lan.get("enable") == "eq(-2,true)"
+
+
+def test_one_builtin_toggle_and_platform_selector():
+    settings_ = _connection_category().findall("setting")
+    ids = [s.get("id") for s in settings_]
+    selector = settings_[ids.index("builtin_torrserver") + 1]
+
+    assert [i for i in ids if i.startswith("builtin_torrserver")] == [
+        "builtin_torrserver", "builtin_torrserver_platform", "builtin_torrserver_lan"]
+    assert selector.get("id") == "builtin_torrserver_platform"
+    assert selector.get("type") == "select"
+    assert selector.get("values") == "Auto|android_arm|android_arm64|linux_x64"
+    assert selector.get("default") == "Auto"
+    assert selector.get("enable") == "eq(-1,true)"
+    # The pilot's Linux toggle survives only hidden, for its one-time migration.
+    root = ElementTree.parse(SETTINGS_XML).getroot()
+    hidden = {s.get("id"): s for s in root.iter("setting")}
+    assert hidden["builtin_torrserver_linux"].get("visible") == "false"
+    assert hidden["builtin_torrserver_linux_migrated"].get("visible") == "false"
+
+
+def test_builtin_labels_exist_in_every_language_file():
+    labels = {
+        s.get("id"): s.get("label") for s in _connection_category().findall("setting")
+    }
+    files = sorted(LANGUAGE_DIR.glob("*/strings.po"))
+    en = (LANGUAGE_DIR / "resource.language.en_gb" / "strings.po").read_text(encoding="utf-8")
+
+    for po in files:
+        text = po.read_text(encoding="utf-8")
+        for key in ("builtin_torrserver", "builtin_torrserver_platform"):
+            assert 'msgctxt "#%s"' % labels[key] in text, (po, key)
+        assert 'msgid "Use built-in TorrServer (Linux x86-64, experimental)"' not in text
+    assert 'msgctxt "#%s"\nmsgid "Use built-in TorrServer"\n' % labels["builtin_torrserver"] in en
+    assert 'msgctxt "#%s"\nmsgid "Built-in TorrServer platform"\n' % labels[
+        "builtin_torrserver_platform"] in en
 
 
 def test_lan_label_exists_in_every_language_file():
@@ -175,7 +211,7 @@ def test_builtin_label_exists_in_every_language_file():
         encoding="utf-8"
     )
     assert re.search(
-        r'msgctxt "#%s"\nmsgid "Use built-in TorrServer \(Android\)"' % label, en
+        r'msgctxt "#%s"\nmsgid "Use built-in TorrServer"\n' % label, en
     )
 
 
@@ -188,13 +224,14 @@ def test_builtin_label_exists_in_every_language_file():
         ("android_arm", True),
         ("android_arm64", True),
         ("android_x86", False),
-        ("linux_x64", False),
+        ("linux_x64", True),
         ("windows_x64", False),
         ("darwin_arm64", False),
     ],
 )
-def test_supported_only_on_android_arm_and_arm64(monkeypatch, platform_arch, supported):
+def test_supported_platforms(monkeypatch, store, platform_arch, supported):
     _platform(monkeypatch, platform_arch)
+    monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
 
     assert settings.builtin_torrserver_supported() is supported
 
@@ -204,10 +241,42 @@ def test_supported_only_on_android_arm_and_arm64(monkeypatch, platform_arch, sup
 def test_active_requires_enabled_and_supported(monkeypatch, store, enabled, platform_arch):
     store["builtin_torrserver"] = enabled
     _platform(monkeypatch, platform_arch)
+    monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
 
-    expected = enabled == "true" and platform_arch.startswith("android_arm")
     assert settings.builtin_torrserver_enabled() is (enabled == "true")
-    assert settings.builtin_torrserver_active() is expected
+    assert settings.builtin_torrserver_active() is (enabled == "true")
+
+
+@pytest.mark.parametrize(
+    "choice, detected, machine, expected",
+    [
+        ("Auto", "android_arm64", "aarch64", "android_arm64"),
+        ("", "linux_x64", "x86_64", "linux_x64"),  # older settings without the selector
+        ("Auto", "linux_x64", "riscv64", None),  # 64-bit, but not x86-64
+        ("Auto", "windows_x64", "AMD64", None),
+        ("android_arm", "android_arm64", "aarch64", "android_arm"),  # 32-bit Kodi on arm64
+        ("linux_x64", "linux_x64", "riscv64", "linux_x64"),  # explicit choice wins
+        ("bogus", "android_arm", "armv7l", "android_arm"),  # unknown value -> Auto
+    ],
+)
+def test_platform_selector_overrides_detection(
+    monkeypatch, store, choice, detected, machine, expected
+):
+    store.update({"builtin_torrserver": "true", "builtin_torrserver_platform": choice})
+    _platform(monkeypatch, detected)
+    monkeypatch.setattr(settings.platform, "machine", lambda: machine)
+
+    assert settings.builtin_platform() == expected
+    assert settings.builtin_torrserver_active() is (expected is not None)
+
+
+def test_linux_uses_the_single_toggle(monkeypatch, store):
+    _platform(monkeypatch, "linux_x64")
+    monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
+    store.update({"builtin_torrserver": "false", "builtin_torrserver_linux": "true"})
+    assert settings.builtin_torrserver_active() is False  # hidden pilot toggle is ignored
+    store["builtin_torrserver"] = "true"
+    assert settings.builtin_torrserver_active() is True
 
 
 # ---- getters ------------------------------------------------------------
@@ -240,7 +309,7 @@ def test_getters_are_overridden_when_builtin_is_active(monkeypatch, stored_conne
 
 @pytest.mark.parametrize(
     "enabled, platform_arch",
-    [("false", "android_arm"), ("true", "linux_x64"), ("false", "linux_x64")],
+    [("false", "android_arm"), ("true", "windows_x64"), ("false", "linux_x64")],
 )
 def test_getters_are_unchanged_when_builtin_is_inactive(
     monkeypatch, stored_connection, enabled, platform_arch
@@ -308,7 +377,8 @@ def test_migration_runs_only_once(monkeypatch, store):
         ("android_arm", {"service_login": "user"}),
         ("android_arm", {"service_password": "secret"}),
         ("android_arm64", {"ssl_connection": "true"}),
-        ("linux_x64", {}),
+        ("linux_x64", {"service_host": "192.168.50.26"}),
+        ("linux_x64", {"service_login": "user"}),
         ("windows_x64", {}),
     ],
 )
@@ -345,8 +415,65 @@ def test_migration_keeps_builtin_when_local_supported_without_credentials_or_ssl
     assert store["builtin_torrserver_migrated"] == "true"
 
 
-def test_migration_extra_conditions_run_only_once(monkeypatch, store):
+def test_migration_keeps_builtin_on_for_local_linux_x86_64(monkeypatch, store):
     _platform(monkeypatch, "linux_x64")
+    monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
+    store.update({"builtin_torrserver": "true", "service_host": "127.0.0.1"})
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "true"
+
+
+@pytest.mark.parametrize("pilot_linux, expected", [("true", "true"), ("false", "false")])
+def test_migration_folds_pilot_linux_toggle_once(monkeypatch, store, pilot_linux, expected):
+    # Pilot builds: the first migration already disabled the Android toggle
+    # on Linux and a separate Linux toggle held the user's choice.
+    _platform(monkeypatch, "linux_x64")
+    monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
+    store.update({"builtin_torrserver": "false", "builtin_torrserver_migrated": "true",
+                  "builtin_torrserver_linux": pilot_linux})
+
+    settings.migrate_builtin_torrserver()
+    assert store["builtin_torrserver"] == expected
+    assert store["builtin_torrserver_linux_migrated"] == "true"
+
+    store["builtin_torrserver"] = "false"  # the user turns it off afterwards
+    settings.migrate_builtin_torrserver()
+    assert store["builtin_torrserver"] == "false"
+
+
+@pytest.mark.parametrize("android_box, pilot_linux", [
+    ("true", "false"), ("true", ""), ("false", "")])
+def test_upgrade_on_linux_keeps_what_linux_used_before(
+    monkeypatch, store, android_box, pilot_linux
+):
+    # Before, Linux ignored builtin_torrserver (it was the Android toggle)
+    # and only the pilot Linux toggle (or nothing) decided: keep that result.
+    _platform(monkeypatch, "linux_x64")
+    monkeypatch.setattr(settings.platform, "machine", lambda: "x86_64")
+    store.update({"builtin_torrserver": android_box, "builtin_torrserver_migrated": "true",
+                  "builtin_torrserver_linux": pilot_linux,
+                  "service_host": "192.168.50.26"})
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "false"
+    assert settings.get_service_host() == "192.168.50.26"
+
+
+def test_upgrade_on_android_leaves_the_android_toggle_alone(monkeypatch, store):
+    _platform(monkeypatch, "android_arm64")
+    store.update({"builtin_torrserver": "true", "builtin_torrserver_migrated": "true"})
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "true"
+    assert store["builtin_torrserver_linux_migrated"] == "true"
+
+
+def test_migration_extra_conditions_run_only_once(monkeypatch, store):
+    _platform(monkeypatch, "windows_x64")
     store.update({"builtin_torrserver": "true", "service_host": "127.0.0.1"})
     settings.migrate_builtin_torrserver()
     store["builtin_torrserver"] = "true"

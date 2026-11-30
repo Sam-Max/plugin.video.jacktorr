@@ -19,6 +19,7 @@ from lib.settings import (
     migrate_builtin_torrserver,
     get_password,
     get_port,
+    builtin_platform,
     get_service_host,
     get_username,
     apply_settings_to_torrserver,
@@ -82,9 +83,27 @@ class DaemonMonitor(xbmc.Monitor):
         s = kodi.generate_dict_settings(
             self._settings_spec, separator=self._settings_separator
         )[self._settings_prefix]
-        s["TorrentsSavePath"] = assure_unicode(
-            kodi.translatePath(s["TorrentsSavePath"])
-        )
+        path = kodi.translatePath(s["TorrentsSavePath"])
+        embedded = self._embedded
+        if (
+            builtin_torrserver_active()
+            and embedded is not None
+            and embedded.started_by_us
+            and not (os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK))
+        ):
+            # The stored path may target an external server (default
+            # /opt/ts/torrents); our own server keeps torrents in the profile
+            # unless the stored path already works. A reused foreign server
+            # gets the stored path untouched.
+            profile_path = os.path.join(server_args(0, False)["data_dir"], "torrents")
+            try:
+                os.makedirs(profile_path, exist_ok=True)
+                path = profile_path
+            except OSError:
+                logging.exception(
+                    "Could not create %s; keeping the stored torrents path", profile_path
+                )
+        s["TorrentsSavePath"] = assure_unicode(path)
         s["CacheSize"] = megabytes_to_bytes(s["CacheSize"])
         return s
 
@@ -183,11 +202,12 @@ class DaemonMonitor(xbmc.Monitor):
             server.stop()
 
     def _sync_embedded_server(self):
-        """Start, stop or restart the in-process TorrServer to match settings.
+        """Start, stop or restart the built-in TorrServer to match settings.
         Never raises: EmbeddedTorrServer reports start failures itself."""
         try:
             if builtin_torrserver_active():
                 port = get_port()
+                platform_key = builtin_platform()
                 args = server_args(port, builtin_torrserver_lan_enabled())
                 listen_ip = args["listen_ip"]
                 if self._embedded is not None and (
@@ -200,9 +220,15 @@ class DaemonMonitor(xbmc.Monitor):
                     or self._embedded_failed_listen_ip != listen_ip
                 ) and self._embedded is None:
                     self._embedded_failed_port = None
-                    server = EmbeddedTorrServer(
-                        abort_requested=self.abortRequested, **args
-                    )
+                    if platform_key == "linux_x64":
+                        from lib.torrserver_linux import LinuxTorrServer
+                        server = LinuxTorrServer(abort_requested=self.abortRequested, **args)
+                    else:
+                        server = EmbeddedTorrServer(
+                            abort_requested=self.abortRequested,
+                            platform_key=platform_key,
+                            **args
+                        )
                     # Keep a server we started even if it never became
                     # ready, so abort, toggles and port changes still stop it
                     # and it is not started a second time.
@@ -226,7 +252,7 @@ class DaemonMonitor(xbmc.Monitor):
                     self._unsupported_logged = True
                     logging.info(
                         "Built-in TorrServer is only available on Android "
-                        "arm/arm64; using the external server settings"
+                        "arm/arm64 and Linux x86-64; using the external server settings"
                     )
         except Exception:
             logging.exception("Failed syncing the built-in TorrServer")

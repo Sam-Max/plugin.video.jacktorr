@@ -2,7 +2,7 @@
 """Build JackTorr distribution zips.
 
 Produces the base zip (no binaries) and one zip per platform whose
-libtorrserver.so is present in --bin-dir and matches the SHA256 pinned in
+TorrServer artifact is present in --bin-dir and matches the SHA256 pinned in
 resources/torrserver_embed.json.
 """
 import argparse
@@ -34,7 +34,7 @@ def is_excluded(rel, out_dir, root):
         return True
     if any(fnmatch.fnmatch(p, pat) for p in parts for pat in EXCLUDE_PATTERNS):
         return True
-    if rel.suffix == ".so" and parts[:2] == ("resources", "bin"):
+    if parts[:2] == ("resources", "bin") and (rel.suffix == ".so" or parts[2:3] == ("linux_x64",)):
         return True
     full = (root / rel).resolve()
     return full == out_dir or out_dir in full.parents
@@ -92,15 +92,15 @@ def main(argv=None):
             print(f"error: SHA256 mismatch for {info['name']} ({key}): "
                   f"manifest {expected}, actual {actual}", file=sys.stderr)
             return 2
-        builds.append((key, binary))
+        builds.append((key, binary, info.get("bundle_name", "libtorrserver.so")))
 
     produced = []
     base = out_dir / f"{addon_id}-{version}.zip"
     write_zip(base, root, out_dir)
     produced.append(base)
-    for key, binary in builds:
+    for key, binary, bundle_name in builds:
         target = out_dir / f"{addon_id}-{version}-{key}.zip"
-        write_zip(target, root, out_dir, [(binary, f"resources/bin/{key}/libtorrserver.so")])
+        write_zip(target, root, out_dir, [(binary, f"resources/bin/{key}/{bundle_name}")])
         produced.append(target)
     for p in produced:
         print(p)

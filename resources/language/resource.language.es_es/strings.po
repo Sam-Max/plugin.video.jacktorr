@@ -589,9 +589,13 @@ msgid "No results"
 msgstr "Sin resultados"
 
 msgctxt "#30272"
-msgid "Use built-in TorrServer (Android)"
-msgstr ""
+msgid "Use built-in TorrServer"
+msgstr "Usar TorrServer integrado"
 
 msgctxt "#30273"
 msgid "Allow access from other devices (LAN)"
 msgstr ""
+
+msgctxt "#30275"
+msgid "Built-in TorrServer platform"
+msgstr "Plataforma del TorrServer integrado"

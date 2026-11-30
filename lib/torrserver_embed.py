@@ -20,6 +20,8 @@ import xbmc
 from lib import kodi
 from lib.os_platform import get_platform_arch
 from lib.settings import (
+    ANDROID_PLATFORMS,
+    builtin_platform,
     builtin_torrserver_active,
     builtin_torrserver_lan_enabled,
     get_port,
@@ -415,13 +417,15 @@ def early_start():
     try:
         kodi.set_logger()
         migrate_builtin_torrserver()
-        if not builtin_torrserver_active():
+        platform_key = builtin_platform()
+        if platform_key not in ANDROID_PLATFORMS or not builtin_torrserver_active():
             return None
         args = server_args(get_port(), builtin_torrserver_lan_enabled())
         server = EmbeddedTorrServer(
             abort_requested=xbmc.Monitor().abortRequested,
             echo_probe=lambda: socket_echo_ok(args["port"]),
             quiet=True,
+            platform_key=platform_key,
             **args)
         ok = server.start(timeout=EARLY_READY_TIMEOUT, allow_download=False)
     except Exception:

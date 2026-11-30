@@ -9,10 +9,16 @@ All notable changes to JackTorr are documented in this file.
 - Optional **Allow access from other devices (LAN)** setting (off by default) makes the built-in TorrServer listen on all interfaces instead of loopback only; the built-in server has no password.
 - An already running local TorrServer on the configured port is reused instead.
 - `scripts/build_zips.py` to build the plain and per-architecture addon zips.
+- Built-in TorrServer on Linux x86-64, on by default for new installs like Android (upgrades keep their current server): JackTorr runs the verified official executable as a separate process. The plain ZIP downloads the pinned binary on demand; the `linux_x64` ZIP includes it for offline installation. An already running local TorrServer on the configured port is reused.
+- **Built-in TorrServer platform** setting (`Auto` by default) to override the detected platform, like Elementum's platform selector.
+
+### Fixed
+- With **Apply settings to TorrServer** and **Use disk** on, the built-in TorrServer received the external server's save path (default `/opt/ts/torrents`), so every chunk write failed and downloads crawled at KB/s. A built-in server started by JackTorr now saves torrents in the addon profile unless the stored path is an existing writable folder; a reused external server still receives the stored path.
 
 ### Changed
 - The built-in TorrServer starts earlier during Kodi boot.
-- Installs with a non-local server address, a saved login/password or SSL, or on a non-Android platform keep using their external server: the built-in server is switched off once for them.
+- Installs with a non-local server address, a saved login/password or SSL, or on an unsupported platform keep using their external server: the built-in server is switched off once for them.
+- One **Use built-in TorrServer** setting for every supported platform. Linux test builds that had a separate Linux toggle keep their choice.
 
 ## 1.3.0
 

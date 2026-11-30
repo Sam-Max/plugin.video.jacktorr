@@ -376,6 +376,93 @@ def test_public_on_settings_changed_overlays_managed_settings_only(monkeypatch):
     _assert_preserved_unmanaged_fields(payload)
 
 
+def _builtin_monitor(monkeypatch, tmp_path, started_by_us, stored=None, active=True):
+    server = _FakeTorrServer(initial=_REMOTE_CONFIG)
+    settings = {"s:UseDisk": "true"}
+    if stored is not None:
+        settings["s:TorrentsSavePath"] = str(stored)
+    monitor = _public_monitor(monkeypatch, server, addon_settings=settings)
+    monkeypatch.setattr(service, "builtin_torrserver_active", lambda: active)
+    monkeypatch.setattr(service.kodi, "ADDON_DATA", str(tmp_path))
+    # The lifecycle is not under test: pretend the embedded server is known.
+    monitor._sync_embedded_server = lambda: None
+    if active:
+        monitor._embedded = types.SimpleNamespace(started_by_us=started_by_us)
+    return monitor, server
+
+
+def _pushed_sets(server):
+    return [r[2]["sets"] for r in server.requests if r[2].get("action") == "set"]
+
+
+def test_builtin_server_keeps_torrents_in_addon_profile(monkeypatch, tmp_path):
+    # The stored path (default /opt/ts/torrents) targets an external server.
+    # Pushed to the built-in server, every chunk write failed and downloads
+    # crawled at KB/s.
+    monitor, server = _builtin_monitor(monkeypatch, tmp_path, True)
+
+    monitor.onSettingsChanged()
+
+    sets = _pushed_sets(server)
+    expected = tmp_path / "torrserver" / "torrents"
+    assert [s["TorrentsSavePath"] for s in sets] == [str(expected)]
+    assert sets[0]["UseDisk"] is True
+    assert expected.is_dir()
+    _assert_preserved_unmanaged_fields(sets[0])
+
+
+def test_own_builtin_server_keeps_existing_writable_stored_dir(monkeypatch, tmp_path):
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    monitor, server = _builtin_monitor(
+        monkeypatch, tmp_path / "data", True, stored=custom
+    )
+
+    monitor.onSettingsChanged()
+
+    sets = _pushed_sets(server)
+    assert [s["TorrentsSavePath"] for s in sets] == [str(custom)]
+    assert not (tmp_path / "data" / "torrserver" / "torrents").exists()
+    _assert_preserved_unmanaged_fields(sets[0])
+
+
+def test_reused_foreign_builtin_server_gets_stored_path(monkeypatch, tmp_path):
+    monitor, server = _builtin_monitor(monkeypatch, tmp_path, False)
+
+    monitor.onSettingsChanged()
+
+    sets = _pushed_sets(server)
+    assert [s["TorrentsSavePath"] for s in sets] == ["/opt/ts/torrents"]
+    assert not (tmp_path / "torrserver").exists()
+    _assert_preserved_unmanaged_fields(sets[0])
+
+
+def test_builtin_off_pushes_stored_path(monkeypatch, tmp_path):
+    monitor, server = _builtin_monitor(monkeypatch, tmp_path, False, active=False)
+
+    monitor.onSettingsChanged()
+
+    sets = _pushed_sets(server)
+    assert [s["TorrentsSavePath"] for s in sets] == ["/opt/ts/torrents"]
+    assert not (tmp_path / "torrserver").exists()
+    _assert_preserved_unmanaged_fields(sets[0])
+
+
+def test_profile_folder_failure_falls_back_to_stored_path(monkeypatch, tmp_path):
+    monitor, server = _builtin_monitor(monkeypatch, tmp_path, True)
+
+    def boom(*a, **k):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(service.os, "makedirs", boom)
+
+    monitor.onSettingsChanged()
+
+    sets = _pushed_sets(server)
+    assert [s["TorrentsSavePath"] for s in sets] == ["/opt/ts/torrents"]
+    _assert_preserved_unmanaged_fields(sets[0])
+
+
 def test_public_on_settings_changed_skips_write_when_overlay_is_noop(monkeypatch):
     remote = dict(_REMOTE_CONFIG)
     # Every managed s:* field must already match the addon's exported values.
@@ -546,6 +633,7 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     }
     monkeypatch.setattr(service, "builtin_torrserver_lan_enabled", lambda: state["lan"])
     monkeypatch.setattr(service, "EmbeddedTorrServer", _FakeEmbedded)
+    monkeypatch.setattr(service, "builtin_platform", lambda: "android_arm")
     monkeypatch.setattr(service, "builtin_torrserver_active", lambda: state["active"])
     monkeypatch.setattr(service, "builtin_torrserver_enabled", lambda: state["enabled"])
     monkeypatch.setattr(
@@ -559,6 +647,27 @@ def _embedded_monitor(monkeypatch, active=True, enabled=True, supported=True, po
     monitor.abortRequested = lambda: False
     monitor._update_daemon_settings = MagicMock(return_value=True)
     return monitor, state
+
+
+@pytest.mark.parametrize("lan, listen_ip", [(False, "127.0.0.1"), (True, "0.0.0.0")])
+def test_monitor_uses_linux_backend_and_honours_lan(monkeypatch, lan, listen_ip):
+    from lib import torrserver_linux
+
+    monitor, state = _embedded_monitor(monkeypatch)
+    state["lan"] = lan
+    owned = MagicMock(listen_ip=listen_ip)
+    constructor = MagicMock(return_value=owned)
+    monkeypatch.setattr(service, "builtin_platform", lambda: "linux_x64")
+    monkeypatch.setattr(torrserver_linux, "LinuxTorrServer", constructor)
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+    constructor.assert_called_once()
+    assert constructor.call_args.kwargs["listen_ip"] == listen_ip
+    owned.start.assert_called_once()
+    assert _FakeEmbedded.instances == []
+    state["active"] = False
+    monitor.onSettingsChanged()
+    owned.stop.assert_called_once()
 
 
 def test_run_migrates_before_first_run_dialog(monkeypatch):
