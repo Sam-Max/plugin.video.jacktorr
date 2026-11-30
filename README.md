@@ -48,6 +48,8 @@ The main menu **Rutor search** and **Torznab search** entries are hidden by defa
 
 Server-side search can be enabled from the addon's **Advanced** category: turn on **Apply settings to TorrServer**, then enable **Enable RutorSearch** and **Enable Torznab Search**. Applying settings keeps every other TorrServer option (including Torznab indexer URLs and keys) and only writes the addon-managed fields. A Kodi restart is needed once after updating the addon so the settings-sync service picks the change up.
 
+**Rutor search and 32-bit Android**: the built-in TorrServer on Android runs inside Kodi, and TorrServer's Rutor database needs about 550 MB of RAM (about 350 MB of address space), which exhausts a 32-bit Kodi and later causes `MemoryError` or crashes. So JackTorr never turns Rutor search on for a built-in server it started on 32-bit Kodi (`android_arm`, including 32-bit Kodi on an arm64 device), even if **Enable RutorSearch** is on; your stored setting is not changed. Android arm64 and Linux x86-64, and an external or reused server, get your value unchanged. If the server had already loaded the Rutor database, it stays loaded until TorrServer restarts, so restart Kodi for the change to take effect.
+
 When a search returns no results, the addon checks whether the provider is actually enabled on TorrServer: if it is disabled you get a hint to enable it there; otherwise you get a neutral "No results" message.
 
 ---
@@ -69,6 +71,8 @@ JackTorr talks to TorrServer over its HTTP API. It can start TorrServer itself o
 - **Other platforms**: the setting has no effect; use one of the options below.
 
 The built-in server keeps its data in the addon profile (`torrserver/`) and writes `torrserver.log` there. With **Use disk** on, a built-in server started by JackTorr saves torrents in `torrserver/torrents/` in that profile unless **Torrents save path** is an existing writable folder. A reused external server always gets **Torrents save path**.
+
+On 32-bit Kodi (`android_arm`) a built-in server started by JackTorr never receives Rutor search enabled: its database needs about 550 MB of RAM inside Kodi's process (see the Rutor search note above). Restart Kodi after the change if the server had already loaded the database.
 
 ### 📱 Android (TorrServer app)
 If you prefer a separate app on Android-based devices (including Android TV/Nvidia Shield), install the official TorrServer APK:

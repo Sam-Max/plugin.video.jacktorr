@@ -104,6 +104,20 @@ class DaemonMonitor(xbmc.Monitor):
                     "Could not create %s; keeping the stored torrents path", profile_path
                 )
         s["TorrentsSavePath"] = assure_unicode(path)
+        if (
+            s.get("EnableRutorSearch")
+            and builtin_torrserver_active()
+            and embedded is not None
+            and embedded.started_by_us
+            and builtin_platform() == "android_arm"
+        ):
+            # The server runs inside 32-bit Kodi: the Rutor database costs
+            # ~550 MB RAM / ~350 MB address space and breaks later imports.
+            logging.info(
+                "Not enabling Rutor search on the built-in TorrServer: "
+                "32-bit Kodi runs it in-process and the Rutor database needs too much memory"
+            )
+            s["EnableRutorSearch"] = False
         s["CacheSize"] = megabytes_to_bytes(s["CacheSize"])
         return s
 
