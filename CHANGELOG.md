@@ -2,7 +2,7 @@
 
 All notable changes to JackTorr are documented in this file.
 
-## Unreleased
+## 1.4.0
 
 ### Added
 - Built-in TorrServer on Android arm and arm64, on by default: JackTorr starts TorrServer inside Kodi, so no separate install is needed. The library is bundled in the per-architecture zips or downloaded once, checked against a pinned SHA256 and reused while it matches. A failed start is not retried until the port or the setting changes, and Kodi shutdown interrupts the wait and download.
@@ -11,6 +11,8 @@ All notable changes to JackTorr are documented in this file.
 - `scripts/build_zips.py` to build the plain and per-architecture addon zips.
 - Built-in TorrServer on Linux x86-64, on by default for new installs like Android (upgrades keep their current server): JackTorr runs the verified official executable as a separate process. The plain ZIP downloads the pinned binary on demand; the `linux_x64` ZIP includes it for offline installation. An already running local TorrServer on the configured port is reused.
 - **Built-in TorrServer platform** setting (`Auto` by default) to override the detected platform, like Elementum's platform selector.
+- External subtitles shipped inside a torrent (`.srt`, `.ass`, …) are loaded automatically from TorrServer's m3u playlist, and played items always get a title instead of the plugin route.
+- Optional `resolution_token` on playback URLs: when playback fails or is cancelled before it starts, JackTorr sets the Home window property `plugin.video.jacktorr.resolution_status.<token>` to `failed`, so the calling addon (for example Jacktook) can return to its source list.
 
 ### Fixed
 - With **Apply settings to TorrServer** and **Use disk** on, the built-in TorrServer received the external server's save path (default `/opt/ts/torrents`), so every chunk write failed and downloads crawled at KB/s. A built-in server started by JackTorr now saves torrents in the addon profile unless the stored path is an existing writable folder; a reused external server still receives the stored path.
