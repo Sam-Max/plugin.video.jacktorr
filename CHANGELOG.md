@@ -16,6 +16,7 @@ All notable changes to JackTorr are documented in this file.
 - With **Apply settings to TorrServer** and **Use disk** on, the built-in TorrServer received the external server's save path (default `/opt/ts/torrents`), so every chunk write failed and downloads crawled at KB/s. A built-in server started by JackTorr now saves torrents in the addon profile unless the stored path is an existing writable folder; a reused external server still receives the stored path.
 
 ### Changed
+- JackTorr no longer enables Rutor search on a built-in TorrServer it started on 32-bit Android (`android_arm`), because TorrServer's Rutor database measured about 550 MB RAM and 350 MB address space inside 32-bit Kodi, which caused `MemoryError` and crashes; other platforms and external servers get the stored value. A Kodi restart is needed if the database was already loaded.
 - The built-in TorrServer starts earlier during Kodi boot.
 - Installs with a non-local server address, a saved login/password or SSL, or on an unsupported platform keep using their external server: the built-in server is switched off once for them.
 - One **Use built-in TorrServer** setting for every supported platform. Linux test builds that had a separate Linux toggle keep their choice.

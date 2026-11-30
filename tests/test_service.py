@@ -376,9 +376,12 @@ def test_public_on_settings_changed_overlays_managed_settings_only(monkeypatch):
     _assert_preserved_unmanaged_fields(payload)
 
 
-def _builtin_monitor(monkeypatch, tmp_path, started_by_us, stored=None, active=True):
+def _builtin_monitor(
+    monkeypatch, tmp_path, started_by_us, stored=None, active=True, extra=None
+):
     server = _FakeTorrServer(initial=_REMOTE_CONFIG)
     settings = {"s:UseDisk": "true"}
+    settings.update(extra or {})
     if stored is not None:
         settings["s:TorrentsSavePath"] = str(stored)
     monitor = _public_monitor(monkeypatch, server, addon_settings=settings)
@@ -446,6 +449,62 @@ def test_builtin_off_pushes_stored_path(monkeypatch, tmp_path):
     assert [s["TorrentsSavePath"] for s in sets] == ["/opt/ts/torrents"]
     assert not (tmp_path / "torrserver").exists()
     _assert_preserved_unmanaged_fields(sets[0])
+
+
+def _rutor_monitor(monkeypatch, tmp_path, platform, started_by_us, rutor="true", active=True):
+    monitor, server = _builtin_monitor(
+        monkeypatch, tmp_path, started_by_us, active=active,
+        extra={"s:EnableRutorSearch": rutor},
+    )
+    monkeypatch.setattr(service, "builtin_platform", lambda: platform)
+    return monitor, server
+
+
+@pytest.mark.parametrize(
+    "platform,started_by_us,rutor,expected",
+    [
+        ("android_arm", True, "true", False),
+        ("android_arm64", True, "true", True),
+        ("linux_x64", True, "true", True),
+        ("android_arm", False, "true", True),
+        ("android_arm", True, "false", False),
+    ],
+)
+def test_rutor_push_on_builtin_server(
+    monkeypatch, tmp_path, platform, started_by_us, rutor, expected
+):
+    monitor, server = _rutor_monitor(
+        monkeypatch, tmp_path, platform, started_by_us, rutor
+    )
+
+    monitor.onSettingsChanged()
+
+    sets = _pushed_sets(server)
+    assert [s["EnableRutorSearch"] for s in sets] == [expected]
+    _assert_preserved_unmanaged_fields(sets[0])
+
+
+def test_rutor_push_unchanged_when_builtin_off(monkeypatch, tmp_path):
+    monitor, server = _rutor_monitor(
+        monkeypatch, tmp_path, "android_arm", False, active=False
+    )
+
+    monitor.onSettingsChanged()
+
+    sets = _pushed_sets(server)
+    assert [s["EnableRutorSearch"] for s in sets] == [True]
+    _assert_preserved_unmanaged_fields(sets[0])
+
+
+def test_rutor_override_logs_one_reason(monkeypatch, tmp_path, caplog):
+    monitor, _ = _rutor_monitor(monkeypatch, tmp_path, "android_arm", True)
+
+    with caplog.at_level(logging.INFO):
+        monitor.onSettingsChanged()
+
+    messages = [r.getMessage() for r in caplog.records if "Rutor" in r.getMessage()]
+    assert len(messages) == 1
+    assert "32-bit" in messages[0]
 
 
 def test_profile_folder_failure_falls_back_to_stored_path(monkeypatch, tmp_path):
