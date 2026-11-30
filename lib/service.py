@@ -83,13 +83,26 @@ class DaemonMonitor(xbmc.Monitor):
         s = kodi.generate_dict_settings(
             self._settings_spec, separator=self._settings_separator
         )[self._settings_prefix]
-        if builtin_torrserver_active():
-            # The stored path targets an external server (default
-            # /opt/ts/torrents); the built-in one keeps torrents in the profile.
-            path = os.path.join(server_args(0, False)["data_dir"], "torrents")
-            os.makedirs(path, exist_ok=True)
-        else:
-            path = kodi.translatePath(s["TorrentsSavePath"])
+        path = kodi.translatePath(s["TorrentsSavePath"])
+        embedded = self._embedded
+        if (
+            builtin_torrserver_active()
+            and embedded is not None
+            and embedded.started_by_us
+            and not (os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK))
+        ):
+            # The stored path may target an external server (default
+            # /opt/ts/torrents); our own server keeps torrents in the profile
+            # unless the stored path already works. A reused foreign server
+            # gets the stored path untouched.
+            profile_path = os.path.join(server_args(0, False)["data_dir"], "torrents")
+            try:
+                os.makedirs(profile_path, exist_ok=True)
+                path = profile_path
+            except OSError:
+                logging.exception(
+                    "Could not create %s; keeping the stored torrents path", profile_path
+                )
         s["TorrentsSavePath"] = assure_unicode(path)
         s["CacheSize"] = megabytes_to_bytes(s["CacheSize"])
         return s

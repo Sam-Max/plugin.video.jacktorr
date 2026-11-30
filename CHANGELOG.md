@@ -13,7 +13,7 @@ All notable changes to JackTorr are documented in this file.
 - **Built-in TorrServer platform** setting (`Auto` by default) to override the detected platform, like Elementum's platform selector.
 
 ### Fixed
-- With **Apply settings to TorrServer** and **Use disk** on, the built-in TorrServer received the external server's save path (default `/opt/ts/torrents`), so every chunk write failed and downloads crawled at KB/s. It now saves torrents in the addon profile.
+- With **Apply settings to TorrServer** and **Use disk** on, the built-in TorrServer received the external server's save path (default `/opt/ts/torrents`), so every chunk write failed and downloads crawled at KB/s. A built-in server started by JackTorr now saves torrents in the addon profile unless the stored path is an existing writable folder; a reused external server still receives the stored path.
 
 ### Changed
 - The built-in TorrServer starts earlier during Kodi boot.
