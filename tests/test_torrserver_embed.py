@@ -182,11 +182,30 @@ def test_load_manifest_reads_shipped_file():
     assert m["version"].startswith("MatriX.")
     assert m["base_url"] == (
         "https://github.com/Sam-Max/torrserver-embed/releases/download/%s/" % m["version"])
-    assert set(m["files"]) == {"android_arm", "android_arm64", "linux_x64"}
+    assert set(m["files"]) == {"android_arm", "android_arm64", "linux_x64",
+                               "linux_arm64", "linux_armv7"}
     assert m["files"]["android_arm"]["name"] == "libtorrserver-android-arm.so"
     for entry in m["files"].values():
         assert len(entry["sha256"]) == 64
         int(entry["sha256"], 16)  # pinned, lowercase hex SHA256
+
+
+def test_shipped_manifest_pins_official_linux_executables():
+    path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "resources", "torrserver_embed.json")
+    files = te.load_manifest(path)["files"]
+    official = "https://github.com/YouROK/TorrServer/releases/download/MatriX.152/"
+    assert files["linux_x64"] == {
+        "name": "TorrServer-linux-amd64", "bundle_name": "TorrServer",
+        "url": official + "TorrServer-linux-amd64", "size": 63836320,
+        "sha256": "0bb8209079ce8a4babe0ff07f3b92cea01bfe93c8741ecdc1b62d6e250e457bb"}
+    assert files["linux_arm64"] == {
+        "name": "TorrServer-linux-arm64", "bundle_name": "TorrServer",
+        "url": official + "TorrServer-linux-arm64", "size": 61341856,
+        "sha256": "4c4de4e0a3f3ecf7ad1efe233cf0287043e35381f1caa8a225dfa89a46c4b7d9"}
+    assert files["linux_armv7"] == {
+        "name": "TorrServer-linux-arm7", "bundle_name": "TorrServer",
+        "url": official + "TorrServer-linux-arm7", "size": 62652576,
+        "sha256": "f3260c6dd7cc11eb76bc8cbc36b6a89f76d4962d739332eeb1279a361de93165"}
 
 
 def test_load_manifest_default_path(env):

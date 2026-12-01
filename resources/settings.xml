@@ -2,7 +2,7 @@
 <settings>
     <category label="30086">
         <setting id="builtin_torrserver" type="bool" label="30272" default="true"/>
-        <setting id="builtin_torrserver_platform" type="select" label="30275" values="Auto|android_arm|android_arm64|linux_x64" default="Auto" enable="eq(-1,true)"/>
+        <setting id="builtin_torrserver_platform" type="select" label="30275" values="Auto|android_arm|android_arm64|linux_x64|linux_arm64|linux_armv7" default="Auto" enable="eq(-1,true)"/>
         <setting id="builtin_torrserver_lan" type="bool" label="30273" default="false" enable="eq(-2,true)"/>
         <setting id="service_enabled" type="bool" label="30059" default="true"/>
         <setting id="service_host" type="text" label="30060" default="127.0.0.1" enable="eq(-4,false)"/>

@@ -729,6 +729,61 @@ def test_monitor_uses_linux_backend_and_honours_lan(monkeypatch, lan, listen_ip)
     owned.stop.assert_called_once()
 
 
+@pytest.mark.parametrize("platform_key", ["linux_x64", "linux_arm64", "linux_armv7"])
+def test_every_linux_key_uses_the_linux_backend(monkeypatch, platform_key):
+    from lib import torrserver_linux
+
+    monitor, _state = _embedded_monitor(monkeypatch)
+    constructor = MagicMock(return_value=MagicMock(listen_ip="127.0.0.1"))
+    monkeypatch.setattr(service, "builtin_platform", lambda: platform_key)
+    monkeypatch.setattr(torrserver_linux, "LinuxTorrServer", constructor)
+
+    monitor.onSettingsChanged()
+
+    constructor.assert_called_once()
+    assert constructor.call_args.kwargs["platform_key"] == platform_key
+    constructor.return_value.start.assert_called_once_with()
+    assert _FakeEmbedded.instances == []
+
+
+@pytest.mark.parametrize("platform_key", ["android_arm", "android_arm64"])
+def test_android_keys_still_use_the_embedded_library(monkeypatch, platform_key):
+    from lib import torrserver_linux
+
+    monitor, _state = _embedded_monitor(monkeypatch)
+    monkeypatch.setattr(service, "builtin_platform", lambda: platform_key)
+    monkeypatch.setattr(torrserver_linux, "LinuxTorrServer",
+                        MagicMock(side_effect=AssertionError("Linux backend")))
+
+    monitor.onSettingsChanged()
+
+    assert len(_FakeEmbedded.instances) == 1
+    assert _FakeEmbedded.instances[0].calls == ["start"]
+
+
+@pytest.mark.parametrize("platform_key", ["windows_x64", "windows_x86", "linux_arm", "bogus", None])
+def test_keys_without_a_backend_never_reach_the_android_launcher(
+    monkeypatch, caplog, platform_key
+):
+    from lib import torrserver_linux
+
+    monitor, _state = _embedded_monitor(monkeypatch)
+    monkeypatch.setattr(service, "builtin_platform", lambda: platform_key)
+    linux = MagicMock(side_effect=AssertionError("Linux backend"))
+    monkeypatch.setattr(torrserver_linux, "LinuxTorrServer", linux)
+
+    with caplog.at_level(logging.INFO):
+        monitor.onSettingsChanged()
+        monitor.onSettingsChanged()
+
+    assert _FakeEmbedded.instances == []
+    linux.assert_not_called()
+    assert monitor._embedded is None
+    records = [r for r in caplog.records if "no built-in backend" in r.getMessage()]
+    assert len(records) == 1
+    assert monitor._update_daemon_settings.call_count == 2
+
+
 def test_run_migrates_before_first_run_dialog(monkeypatch):
     calls = []
     monkeypatch.setattr(service.kodi, "set_logger", lambda: calls.append("logger"))

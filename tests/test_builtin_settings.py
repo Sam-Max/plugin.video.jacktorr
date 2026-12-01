@@ -134,7 +134,8 @@ def test_one_builtin_toggle_and_platform_selector():
         "builtin_torrserver", "builtin_torrserver_platform", "builtin_torrserver_lan"]
     assert selector.get("id") == "builtin_torrserver_platform"
     assert selector.get("type") == "select"
-    assert selector.get("values") == "Auto|android_arm|android_arm64|linux_x64"
+    assert selector.get("values") == (
+        "Auto|android_arm|android_arm64|linux_x64|linux_arm64|linux_armv7")
     assert selector.get("default") == "Auto"
     assert selector.get("enable") == "eq(-1,true)"
     # The pilot's Linux toggle survives only hidden, for its one-time migration.
@@ -481,3 +482,88 @@ def test_migration_extra_conditions_run_only_once(monkeypatch, store):
     settings.migrate_builtin_torrserver()
 
     assert store["builtin_torrserver"] == "true"
+
+
+# ---- Linux ARM ----------------------------------------------------------
+
+
+def _device(monkeypatch, machine, bits, android=False):
+    """Resolve the platform through os_platform as on a real device."""
+    from lib import os_platform
+
+    monkeypatch.setattr(os_platform.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(os_platform.platform, "machine", lambda: machine)
+    monkeypatch.setattr(os_platform, "sys", types.SimpleNamespace(maxsize=2 ** (bits - 1) - 1))
+    if android:
+        monkeypatch.setenv("ANDROID_STORAGE", "/storage")
+    else:
+        monkeypatch.delenv("ANDROID_STORAGE", raising=False)
+    resolved = os_platform.get_platform()
+    monkeypatch.setattr(settings, "get_platform_arch",
+                        lambda sep="_": resolved.system + sep + resolved.arch)
+
+
+@pytest.mark.parametrize(
+    "machine, bits, android, expected",
+    [
+        ("aarch64", 64, False, "linux_arm64"),
+        ("aarch64", 32, False, "linux_arm64"),  # static binary: 32-bit userland is fine
+        ("arm64", 64, False, "linux_arm64"),
+        ("armv7l", 32, False, "linux_armv7"),
+        ("armv8l", 32, False, "linux_armv7"),
+        ("armv6l", 32, False, None),
+        ("armv5tel", 32, False, None),
+        ("x86_64", 64, False, "linux_x64"),
+        ("x86_64", 32, False, None),
+        ("riscv64", 64, False, None),
+        ("aarch64", 64, True, "android_arm64"),  # Android keeps priority
+        ("aarch64", 32, True, "android_arm"),
+        ("armv7l", 32, True, "android_arm"),
+        ("x86_64", 64, True, None),
+    ],
+)
+def test_detects_linux_arm_and_keeps_existing_rules(
+    monkeypatch, store, machine, bits, android, expected
+):
+    _device(monkeypatch, machine, bits, android)
+
+    assert settings.detected_builtin_platform() == expected
+    assert settings.builtin_platform() == expected
+    assert settings.builtin_torrserver_supported() is (expected is not None)
+
+
+@pytest.mark.parametrize("key", ["linux_arm64", "linux_armv7"])
+def test_explicit_linux_arm_choice_wins(monkeypatch, store, key):
+    _device(monkeypatch, "riscv64", 64)
+    store.update({"builtin_torrserver": "true", "builtin_torrserver_platform": key})
+
+    assert settings.builtin_platform() == key
+    assert settings.builtin_torrserver_active() is True
+
+
+@pytest.mark.parametrize("machine, bits", [("aarch64", 64), ("aarch64", 32), ("armv7l", 32)])
+def test_fresh_linux_arm_install_keeps_builtin_on(monkeypatch, store, machine, bits):
+    _device(monkeypatch, machine, bits)
+    store.update({"builtin_torrserver": "true", "service_host": "127.0.0.1"})
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "true"
+    assert store["builtin_torrserver_migrated"] == "true"
+    assert settings.builtin_torrserver_active() is True
+    assert settings.get_service_host() == "127.0.0.1"
+
+
+@pytest.mark.parametrize("linux_migrated", ["true", ""])
+def test_migrated_linux_arm_install_is_not_migrated_again(monkeypatch, store, linux_migrated):
+    # Before ARM support the first migration turned built-in off here.
+    _device(monkeypatch, "aarch64", 64)
+    store.update({"builtin_torrserver": "false", "builtin_torrserver_migrated": "true",
+                  "builtin_torrserver_linux_migrated": linux_migrated,
+                  "builtin_torrserver_linux": "true", "service_host": "192.168.50.26"})
+
+    settings.migrate_builtin_torrserver()
+
+    assert store["builtin_torrserver"] == "false"
+    assert settings.builtin_torrserver_active() is False
+    assert settings.get_service_host() == "192.168.50.26"

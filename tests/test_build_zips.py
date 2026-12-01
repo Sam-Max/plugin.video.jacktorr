@@ -178,3 +178,34 @@ def test_missing_bin_skipped(tree, tmp_path):
     assert (out / "plugin.video.jacktorr-9.9.9.zip").exists()
     assert not (out / "plugin.video.jacktorr-9.9.9-android_arm.zip").exists()
     assert (out / "plugin.video.jacktorr-9.9.9-android_arm64.zip").exists()
+
+
+def test_linux_arm_zips_contain_only_their_verified_executable(tree, tmp_path):
+    manifest = write_manifest(tree, sha(SO_ARM), sha(SO_ARM64))
+    config = json.loads(manifest.read_text())
+    assets = {"linux_x64": ("TorrServer-linux-amd64", b"amd64-executable"),
+              "linux_arm64": ("TorrServer-linux-arm64", b"arm64-executable"),
+              "linux_armv7": ("TorrServer-linux-arm7", b"arm7-executable")}
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for key, (name, data) in assets.items():
+        config["files"][key] = {"name": name, "sha256": sha(data), "bundle_name": "TorrServer"}
+        (bindir / name).write_bytes(data)
+        stale = tree / "resources/bin" / key / "TorrServer"  # local leftovers
+        stale.parent.mkdir()
+        stale.write_bytes(b"stale")
+    manifest.write_text(json.dumps(config))
+    out = tmp_path / "out"
+
+    r = run(tree, "--out", str(out), "--bin-dir", str(bindir))
+
+    assert (r.returncode, r.stderr) == (0, "")
+    base = names(out / "plugin.video.jacktorr-9.9.9.zip")
+    assert [n for n in base if n.startswith(TOP + "resources/bin/")] == []
+    for key, (_name, data) in assets.items():
+        target = out / f"plugin.video.jacktorr-9.9.9-{key}.zip"
+        assert str(target) in r.stdout
+        asset = f"{TOP}resources/bin/{key}/TorrServer"
+        with zipfile.ZipFile(target) as z:
+            assert z.read(asset) == data
+            assert [n for n in z.namelist() if n.startswith(TOP + "resources/bin/")] == [asset]

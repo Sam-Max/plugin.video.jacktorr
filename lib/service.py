@@ -12,6 +12,8 @@ import xbmcgui
 from lib import kodi
 from lib.torrserver_embed import EmbeddedTorrServer, server_args
 from lib.settings import (
+    ANDROID_PLATFORMS,
+    LINUX_PLATFORMS,
     builtin_torrserver_active,
     builtin_torrserver_enabled,
     builtin_torrserver_lan_enabled,
@@ -234,19 +236,11 @@ class DaemonMonitor(xbmc.Monitor):
                     or self._embedded_failed_listen_ip != listen_ip
                 ) and self._embedded is None:
                     self._embedded_failed_port = None
-                    if platform_key == "linux_x64":
-                        from lib.torrserver_linux import LinuxTorrServer
-                        server = LinuxTorrServer(abort_requested=self.abortRequested, **args)
-                    else:
-                        server = EmbeddedTorrServer(
-                            abort_requested=self.abortRequested,
-                            platform_key=platform_key,
-                            **args
-                        )
+                    server = self._new_builtin_server(platform_key, args)
                     # Keep a server we started even if it never became
                     # ready, so abort, toggles and port changes still stop it
                     # and it is not started a second time.
-                    if server.start() or server.started_by_us:
+                    if server is not None and (server.start() or server.started_by_us):
                         self._embedded = server
                         self._embedded_port = port
                         self._embedded_listen_ip = listen_ip
@@ -266,10 +260,26 @@ class DaemonMonitor(xbmc.Monitor):
                     self._unsupported_logged = True
                     logging.info(
                         "Built-in TorrServer is only available on Android "
-                        "arm/arm64 and Linux x86-64; using the external server settings"
+                        "arm/arm64 and Linux x86-64/arm64/armv7; using the "
+                        "external server settings"
                     )
         except Exception:
             logging.exception("Failed syncing the built-in TorrServer")
+
+    def _new_builtin_server(self, platform_key, args):
+        """Backend for platform_key, or None when there is none: an unknown
+        key must never reach the Android library launcher."""
+        if platform_key in ANDROID_PLATFORMS:
+            return EmbeddedTorrServer(
+                abort_requested=self.abortRequested, platform_key=platform_key, **args
+            )
+        if platform_key in LINUX_PLATFORMS:
+            from lib.torrserver_linux import LinuxTorrServer
+            return LinuxTorrServer(
+                abort_requested=self.abortRequested, platform_key=platform_key, **args
+            )
+        logging.info("Built-in TorrServer: no built-in backend for %s", platform_key)
+        return None
 
     def onSettingsChanged(self):
         with self._lock:

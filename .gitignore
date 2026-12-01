@@ -7,5 +7,5 @@ __pycache__/
 odd/
 
 # Embedded TorrServer binaries and build output (never committed)
-resources/bin/**/*.so
+resources/bin/
 dist/

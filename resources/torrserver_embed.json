@@ -16,6 +16,20 @@
       "url": "https://github.com/YouROK/TorrServer/releases/download/MatriX.152/TorrServer-linux-amd64",
       "size": 63836320,
       "sha256": "0bb8209079ce8a4babe0ff07f3b92cea01bfe93c8741ecdc1b62d6e250e457bb"
+    },
+    "linux_arm64": {
+      "name": "TorrServer-linux-arm64",
+      "bundle_name": "TorrServer",
+      "url": "https://github.com/YouROK/TorrServer/releases/download/MatriX.152/TorrServer-linux-arm64",
+      "size": 61341856,
+      "sha256": "4c4de4e0a3f3ecf7ad1efe233cf0287043e35381f1caa8a225dfa89a46c4b7d9"
+    },
+    "linux_armv7": {
+      "name": "TorrServer-linux-arm7",
+      "bundle_name": "TorrServer",
+      "url": "https://github.com/YouROK/TorrServer/releases/download/MatriX.152/TorrServer-linux-arm7",
+      "size": 62652576,
+      "sha256": "f3260c6dd7cc11eb76bc8cbc36b6a89f76d4962d739332eeb1279a361de93165"
     }
   }
 }
