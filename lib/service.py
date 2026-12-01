@@ -14,6 +14,7 @@ from lib.torrserver_embed import EmbeddedTorrServer, server_args
 from lib.settings import (
     ANDROID_PLATFORMS,
     LINUX_PLATFORMS,
+    WINDOWS_PLATFORMS,
     builtin_torrserver_active,
     builtin_torrserver_enabled,
     builtin_torrserver_lan_enabled,
@@ -260,8 +261,8 @@ class DaemonMonitor(xbmc.Monitor):
                     self._unsupported_logged = True
                     logging.info(
                         "Built-in TorrServer is only available on Android "
-                        "arm/arm64 and Linux x86-64/arm64/armv7; using the "
-                        "external server settings"
+                        "arm/arm64, Linux x86-64/arm64/armv7 and Windows "
+                        "x64/x86; using the external server settings"
                     )
         except Exception:
             logging.exception("Failed syncing the built-in TorrServer")
@@ -276,6 +277,11 @@ class DaemonMonitor(xbmc.Monitor):
         if platform_key in LINUX_PLATFORMS:
             from lib.torrserver_linux import LinuxTorrServer
             return LinuxTorrServer(
+                abort_requested=self.abortRequested, platform_key=platform_key, **args
+            )
+        if platform_key in WINDOWS_PLATFORMS:
+            from lib.torrserver_windows import WindowsTorrServer
+            return WindowsTorrServer(
                 abort_requested=self.abortRequested, platform_key=platform_key, **args
             )
         logging.info("Built-in TorrServer: no built-in backend for %s", platform_key)

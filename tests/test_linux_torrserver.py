@@ -314,3 +314,34 @@ def test_without_system_python_launches_binary_directly_and_logs_once(
     assert len(notes) == 1
     assert notes[0].levelno == logging.INFO
     assert "directly" in notes[0].getMessage()
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_port_probe_keeps_so_reuseaddr_on_linux(tmp_path, monkeypatch, busy):
+    import socket
+    from lib import torrserver_linux as linux
+
+    options = []
+
+    class Probe:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def setsockopt(self, *args):
+            options.append(args)
+
+        def bind(self, address):
+            assert address == ("127.0.0.1", 5665)
+            if busy:
+                raise OSError("in use")
+
+    monkeypatch.setattr(socket, "SO_EXCLUSIVEADDRUSE", -5, raising=False)
+    monkeypatch.setattr(socket, "socket", lambda *a: Probe())
+    server = linux.LinuxTorrServer(5665, str(tmp_path), str(tmp_path / "log"),
+                                   platform_key="linux_arm64")
+
+    assert server._port_occupied() is busy
+    assert options == [(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)]

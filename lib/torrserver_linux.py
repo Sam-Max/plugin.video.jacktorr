@@ -20,6 +20,11 @@ _direct_launch_logged = False
 
 
 class LinuxTorrServer:
+    # Name used in logs, errors and notifications.
+    LABEL = "Linux"
+    # A verified cached copy also wins over the bundled one.
+    REUSE_VERIFIED_CACHE = False
+
     def __init__(self, port, data_dir, log_path, abort_requested=None,
                  listen_ip=LOOPBACK, platform_key=PLATFORM_KEY):
         self.platform_key = platform_key
@@ -58,15 +63,16 @@ class LinuxTorrServer:
             response.raise_for_status()
             for chunk in response.iter_content(chunk_size=256 * 1024):
                 if self._abort_requested():
-                    raise InterruptedError("Linux TorrServer download aborted")
+                    raise InterruptedError("%s TorrServer download aborted" % self.LABEL)
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("Linux TorrServer download timed out")
+                    raise TimeoutError("%s TorrServer download timed out" % self.LABEL)
                 received += len(chunk)
                 if received > size:
-                    raise ValueError("Linux TorrServer download exceeds the pinned size")
+                    raise ValueError("%s TorrServer download exceeds the pinned size" % self.LABEL)
                 out.write(chunk)
         if received != size:
-            raise ValueError("Linux TorrServer download does not match the pinned size")
+            raise ValueError("%s TorrServer download does not match the pinned size"
+                             % self.LABEL)
 
     def _install(self):
         entry = load_manifest()["files"][self.platform_key]
@@ -74,13 +80,14 @@ class LinuxTorrServer:
         source = os.path.join(kodi.ADDON_PATH, "resources", "bin", self.platform_key, name)
         expected = entry["sha256"]
         if not expected:
-            raise ValueError("no pinned SHA-256 for Linux TorrServer")
+            raise ValueError("no pinned SHA-256 for %s TorrServer" % self.LABEL)
         # One cached copy for every key: it is only reused when it matches
         # this key's pinned SHA-256, so a platform switch never runs the
         # other platform's binary.
         target = os.path.join(self.data_dir, name)
         bundled = os.path.isfile(source)
-        if not bundled and os.path.isfile(target) and _sha256(target) == expected:
+        if ((self.REUSE_VERIFIED_CACHE or not bundled) and os.path.isfile(target)
+                and _sha256(target) == expected):
             return target
         os.makedirs(self.data_dir, exist_ok=True)
         fd, temp = tempfile.mkstemp(prefix=".torrserver-", dir=self.data_dir)
@@ -92,15 +99,24 @@ class LinuxTorrServer:
                 else:
                     self._download(entry, out)
             if self._abort_requested():
-                raise InterruptedError("Linux TorrServer install aborted")
+                raise InterruptedError("%s TorrServer install aborted" % self.LABEL)
             if _sha256(temp) != expected:
-                raise ValueError("Linux TorrServer failed SHA-256 verification")
-            os.chmod(temp, 0o700)
+                raise ValueError("%s TorrServer failed SHA-256 verification" % self.LABEL)
+            self._make_executable(temp)
             os.replace(temp, target)
         finally:
             if os.path.exists(temp):
                 os.unlink(temp)
         return target
+
+    def _make_executable(self, path):
+        os.chmod(path, 0o700)
+
+    def _popen_options(self):
+        return {}
+
+    def _spawned(self):
+        """Called once the child exists."""
 
     def _argv(self, binary):
         global _direct_launch_logged
@@ -130,7 +146,8 @@ class LinuxTorrServer:
             if self._port_occupied():
                 if self._echo_ok():
                     # Someone else's TorrServer: use it, never stop it.
-                    logging.info("Built-in Linux TorrServer: reusing server on port %d", self.port)
+                    logging.info("Built-in %s TorrServer: reusing server on port %d",
+                                 self.LABEL, self.port)
                     return True
                 raise OSError("port %d is already in use" % self.port)
             binary = self._install()
@@ -141,24 +158,28 @@ class LinuxTorrServer:
             self._process = subprocess.Popen(
                 argv, cwd=self.data_dir, env=env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                **self._popen_options()
             )
+            self._spawned()
             deadline = time.monotonic() + timeout
             while not self._abort_requested():
                 code = self._process.poll()
                 if code is not None:
-                    raise RuntimeError("Linux TorrServer exited during startup (%d)" % code)
+                    raise RuntimeError("%s TorrServer exited during startup (%d)"
+                                       % (self.LABEL, code))
                 if self._echo_ok() and self._process.poll() is None:
-                    logging.info("Built-in Linux TorrServer started on port %d", self.port)
+                    logging.info("Built-in %s TorrServer started on port %d",
+                                 self.LABEL, self.port)
                     return True
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("Linux TorrServer readiness timed out")
+                    raise TimeoutError("%s TorrServer readiness timed out" % self.LABEL)
                 time.sleep(0.1)
         except Exception as exc:
             failure = exc
-            logging.error("Built-in Linux TorrServer: %s", exc)
+            logging.error("Built-in %s TorrServer: %s", self.LABEL, exc)
         self.stop()
         if failure is not None and not self._abort_requested():
-            kodi.notification("Built-in Linux TorrServer: %s" % failure)
+            kodi.notification("Built-in %s TorrServer: %s" % (self.LABEL, failure))
         return False
 
     def stop(self):
@@ -174,8 +195,8 @@ class LinuxTorrServer:
                 process.kill()
                 process.wait(timeout=2)
         except OSError:
-            logging.exception("Unable to stop the Linux TorrServer child")
+            logging.exception("Unable to stop the %s TorrServer child", self.LABEL)
         except subprocess.TimeoutExpired:
-            logging.error("Linux TorrServer did not exit after SIGKILL")
+            logging.error("%s TorrServer did not exit after SIGKILL", self.LABEL)
         else:
             self._process = None

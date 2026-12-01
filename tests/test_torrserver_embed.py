@@ -183,7 +183,7 @@ def test_load_manifest_reads_shipped_file():
     assert m["base_url"] == (
         "https://github.com/Sam-Max/torrserver-embed/releases/download/%s/" % m["version"])
     assert set(m["files"]) == {"android_arm", "android_arm64", "linux_x64",
-                               "linux_arm64", "linux_armv7"}
+                               "linux_arm64", "linux_armv7", "windows_x64", "windows_x86"}
     assert m["files"]["android_arm"]["name"] == "libtorrserver-android-arm.so"
     for entry in m["files"].values():
         assert len(entry["sha256"]) == 64
@@ -206,6 +206,20 @@ def test_shipped_manifest_pins_official_linux_executables():
         "name": "TorrServer-linux-arm7", "bundle_name": "TorrServer",
         "url": official + "TorrServer-linux-arm7", "size": 62652576,
         "sha256": "f3260c6dd7cc11eb76bc8cbc36b6a89f76d4962d739332eeb1279a361de93165"}
+
+
+def test_shipped_manifest_pins_official_windows_executables():
+    path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "resources", "torrserver_embed.json")
+    files = te.load_manifest(path)["files"]
+    official = "https://github.com/YouROK/TorrServer/releases/download/MatriX.152/"
+    assert files["windows_x64"] == {
+        "name": "TorrServer-windows-amd64.exe", "bundle_name": "TorrServer.exe",
+        "url": official + "TorrServer-windows-amd64.exe", "size": 64239616,
+        "sha256": "aaedd084184a25356f2c2b8aaaff411a3106f63919c8ff3203dd4b52a12b3d74"}
+    assert files["windows_x86"] == {
+        "name": "TorrServer-windows-386.exe", "bundle_name": "TorrServer.exe",
+        "url": official + "TorrServer-windows-386.exe", "size": 62411264,
+        "sha256": "c8b32410eed366c6e32d2c850c1e5c3e9c0ecc898845ac1d5036d262f91cea59"}
 
 
 def test_load_manifest_default_path(env):

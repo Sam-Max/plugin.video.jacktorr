@@ -1,3 +1,4 @@
+import os
 import platform
 
 from lib.kodi import (
@@ -11,7 +12,8 @@ from lib.os_platform import get_platform_arch
 
 ANDROID_PLATFORMS = ("android_arm", "android_arm64")
 LINUX_PLATFORMS = ("linux_x64", "linux_arm64", "linux_armv7")
-BUILTIN_PLATFORMS = ANDROID_PLATFORMS + LINUX_PLATFORMS
+WINDOWS_PLATFORMS = ("windows_x64", "windows_x86")
+BUILTIN_PLATFORMS = ANDROID_PLATFORMS + LINUX_PLATFORMS + WINDOWS_PLATFORMS
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 
 
@@ -20,6 +22,13 @@ def detected_builtin_platform():
     arch = get_platform_arch()
     if arch in ANDROID_PLATFORMS:
         return arch
+    if arch.startswith("windows_") or platform.system() == "Windows":
+        # The OS architecture, not Python's bitness: 32-bit Kodi on 64-bit
+        # Windows sees x86 in PROCESSOR_ARCHITECTURE and AMD64 in
+        # PROCESSOR_ARCHITEW6432. ARM64 has no official build.
+        os_arch = (os.environ.get("PROCESSOR_ARCHITEW6432")
+                   or os.environ.get("PROCESSOR_ARCHITECTURE") or "").upper()
+        return {"AMD64": "windows_x64", "X86": "windows_x86"}.get(os_arch)
     if not arch.startswith("linux_"):
         return None
     machine = platform.machine().lower()

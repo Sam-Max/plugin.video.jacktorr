@@ -209,3 +209,51 @@ def test_linux_arm_zips_contain_only_their_verified_executable(tree, tmp_path):
         with zipfile.ZipFile(target) as z:
             assert z.read(asset) == data
             assert [n for n in z.namelist() if n.startswith(TOP + "resources/bin/")] == [asset]
+
+
+def test_windows_zips_contain_only_their_verified_exe(tree, tmp_path):
+    manifest = write_manifest(tree, sha(SO_ARM), sha(SO_ARM64))
+    config = json.loads(manifest.read_text())
+    assets = {"windows_x64": ("TorrServer-windows-amd64.exe", b"amd64-exe"),
+              "windows_x86": ("TorrServer-windows-386.exe", b"386-exe")}
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for key, (name, data) in assets.items():
+        config["files"][key] = {"name": name, "sha256": sha(data), "bundle_name": "TorrServer.exe"}
+        (bindir / name).write_bytes(data)
+        stale = tree / "resources/bin" / key / "TorrServer.exe"  # local leftovers
+        stale.parent.mkdir()
+        stale.write_bytes(b"stale")
+    manifest.write_text(json.dumps(config))
+    out = tmp_path / "out"
+
+    r = run(tree, "--out", str(out), "--bin-dir", str(bindir))
+
+    assert (r.returncode, r.stderr) == (0, "")
+    base = names(out / "plugin.video.jacktorr-9.9.9.zip")
+    assert [n for n in base if n.startswith(TOP + "resources/bin/")] == []
+    for key, (_name, data) in assets.items():
+        target = out / f"plugin.video.jacktorr-9.9.9-{key}.zip"
+        assert str(target) in r.stdout
+        asset = f"{TOP}resources/bin/{key}/TorrServer.exe"
+        with zipfile.ZipFile(target) as z:
+            assert z.read(asset) == data
+            assert [n for n in z.namelist() if n.startswith(TOP + "resources/bin/")] == [asset]
+
+
+def test_windows_exe_with_wrong_sha_is_refused(tree, tmp_path):
+    manifest = write_manifest(tree, sha(SO_ARM), sha(SO_ARM64))
+    config = json.loads(manifest.read_text())
+    config["files"]["windows_x64"] = {"name": "TorrServer-windows-amd64.exe",
+                                      "sha256": sha(b"pinned"), "bundle_name": "TorrServer.exe"}
+    manifest.write_text(json.dumps(config))
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "TorrServer-windows-amd64.exe").write_bytes(b"tampered")
+    out = tmp_path / "out"
+
+    r = run(tree, "--out", str(out), "--bin-dir", str(bindir))
+
+    assert r.returncode == 2
+    assert "TorrServer-windows-amd64.exe" in r.stderr
+    assert not (out / "plugin.video.jacktorr-9.9.9-windows_x64.zip").exists()

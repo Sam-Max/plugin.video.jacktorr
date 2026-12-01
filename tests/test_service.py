@@ -761,11 +761,36 @@ def test_android_keys_still_use_the_embedded_library(monkeypatch, platform_key):
     assert _FakeEmbedded.instances[0].calls == ["start"]
 
 
-@pytest.mark.parametrize("platform_key", ["windows_x64", "windows_x86", "linux_arm", "bogus", None])
+@pytest.mark.parametrize("platform_key", ["windows_x64", "windows_x86"])
+def test_windows_keys_use_the_windows_backend(monkeypatch, platform_key):
+    from lib import torrserver_linux, torrserver_windows
+
+    monitor, _state = _embedded_monitor(monkeypatch)
+    constructor = MagicMock(return_value=MagicMock(listen_ip="127.0.0.1"))
+    monkeypatch.setattr(service, "builtin_platform", lambda: platform_key)
+    monkeypatch.setattr(torrserver_windows, "WindowsTorrServer", constructor)
+    monkeypatch.setattr(torrserver_linux, "LinuxTorrServer",
+                        MagicMock(side_effect=AssertionError("Linux backend")))
+
+    monitor.onSettingsChanged()
+    monitor.onSettingsChanged()
+
+    constructor.assert_called_once()
+    assert constructor.call_args.kwargs["platform_key"] == platform_key
+    assert constructor.call_args.kwargs["listen_ip"] == "127.0.0.1"
+    constructor.return_value.start.assert_called_once_with()
+    assert monitor._embedded is constructor.return_value
+    assert _FakeEmbedded.instances == []
+
+
+@pytest.mark.parametrize("platform_key", ["windows_arm64", "darwin_x64", "linux_arm", "bogus", None])
 def test_keys_without_a_backend_never_reach_the_android_launcher(
     monkeypatch, caplog, platform_key
 ):
-    from lib import torrserver_linux
+    from lib import torrserver_linux, torrserver_windows
+
+    monkeypatch.setattr(torrserver_windows, "WindowsTorrServer",
+                        MagicMock(side_effect=AssertionError("Windows backend")))
 
     monitor, _state = _embedded_monitor(monkeypatch)
     monkeypatch.setattr(service, "builtin_platform", lambda: platform_key)
@@ -875,6 +900,8 @@ def test_unsupported_platform_logs_info_once(monkeypatch, caplog):
 
     records = [r for r in caplog.records if "Android arm/arm64" in r.getMessage()]
     assert len(records) == 1
+    assert "Linux x86-64/arm64/armv7" in records[0].getMessage()
+    assert "Windows x64/x86" in records[0].getMessage()
     assert records[0].levelno == logging.INFO
     assert _FakeEmbedded.instances == []
     assert monitor._update_daemon_settings.call_count == 2
