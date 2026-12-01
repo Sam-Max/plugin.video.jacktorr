@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -26,6 +27,9 @@ def backend(tmp_path, monkeypatch):
         "size": len(payload),
     }}})
     monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("unexpected network request"))
+    python3 = tmp_path / "python3"
+    python3.write_bytes(b"")
+    monkeypatch.setattr(linux, "PYTHON3", str(python3))
     data = tmp_path / "data" / "torrserver"
     server = linux.LinuxTorrServer(5665, str(data), str(data.parent / "server.log"))
     monkeypatch.setattr(server, "_port_occupied", lambda: False)
@@ -214,3 +218,130 @@ def test_timeout_terminates_and_reaps_process(backend, monkeypatch):
     assert not server.start(timeout=0)
     assert calls == ["terminate", "kill", "wait"]
     assert not server.started_by_us
+
+
+# ---- Linux ARM ----------------------------------------------------------
+
+PAYLOADS = {"linux_x64": b"x64 executable", "linux_arm64": b"arm64 executable",
+            "linux_armv7": b"armv7 executable"}
+
+
+def _keyed(tmp_path, monkeypatch, key, bundled=True, python3=True):
+    from lib import torrserver_linux as linux
+
+    addon = tmp_path / "addon"
+    for name, payload in PAYLOADS.items():
+        if bundled:
+            binary = addon / "resources/bin" / name / "TorrServer"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(payload)
+    monkeypatch.setattr(kodi, "ADDON_PATH", str(addon))
+    monkeypatch.setattr(linux, "load_manifest", lambda: {"files": {
+        name: {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload),
+               "url": "https://example.invalid/" + name, "bundle_name": "TorrServer"}
+        for name, payload in PAYLOADS.items()}})
+    monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("unexpected network request"))
+    monkeypatch.setattr(kodi, "notification", lambda message: pytest.fail(message))
+    interpreter = tmp_path / ("python3" if python3 else "missing-python3")
+    if python3:
+        interpreter.write_bytes(b"")
+    monkeypatch.setattr(linux, "PYTHON3", str(interpreter))
+    data = tmp_path / "data" / "torrserver"
+    server = linux.LinuxTorrServer(5665, str(data), str(data.parent / "server.log"),
+                                   platform_key=key)
+    monkeypatch.setattr(server, "_port_occupied", lambda: False)
+    monkeypatch.setattr(server, "_echo_ok", lambda: True)
+    spawn = MagicMock()
+    spawn.return_value.poll.return_value = None
+    monkeypatch.setattr(linux.subprocess, "Popen", spawn)
+    return server, spawn, interpreter
+
+
+def _flags(server):
+    return ["--ip", "127.0.0.1", "--port", "5665", "--path", server.data_dir,
+            "--logpath", server.log_path]
+
+
+@pytest.mark.parametrize("key", ["linux_arm64", "linux_armv7", "linux_x64"])
+def test_launches_the_bundled_binary_of_its_platform_key(tmp_path, monkeypatch, key):
+    server, spawn, python3 = _keyed(tmp_path, monkeypatch, key)
+
+    assert server.start()
+    argv = spawn.call_args.args[0]
+    assert argv[:2] == [str(python3), "-I"]
+    assert argv[2].endswith("torrserver_linux_exec.py")
+    assert Path(argv[4]).read_bytes() == PAYLOADS[key]
+    assert argv[5:] == _flags(server)
+    server.stop()
+    spawn.return_value.terminate.assert_called_once_with()
+
+
+def test_switching_platform_never_runs_the_other_cached_binary(tmp_path, monkeypatch):
+    server, spawn, _ = _keyed(tmp_path, monkeypatch, "linux_arm64", bundled=False)
+    cached = Path(server.data_dir) / "TorrServer"
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(PAYLOADS["linux_x64"])  # left by a previous linux_x64 run
+    http, _ = _network(monkeypatch, [PAYLOADS["linux_arm64"]])
+
+    assert server.start()
+    http.assert_called_once_with("https://example.invalid/linux_arm64",
+                                 stream=True, timeout=(5, 5))
+    assert Path(spawn.call_args.args[0][4]).read_bytes() == PAYLOADS["linux_arm64"]
+    server.stop()
+
+
+@pytest.mark.parametrize("key", ["linux_arm64", "linux_armv7"])
+def test_without_system_python_launches_binary_directly_and_logs_once(
+    tmp_path, monkeypatch, caplog, key
+):
+    server, spawn, _ = _keyed(tmp_path, monkeypatch, key, python3=False)
+    from lib import torrserver_linux as linux
+    monkeypatch.setattr(linux, "_direct_launch_logged", False)
+
+    with caplog.at_level(logging.INFO):
+        for _ in range(2):
+            assert server.start()
+            assert server.started_by_us
+            server.stop()
+            assert not server.started_by_us
+
+    assert spawn.call_count == 2
+    argv = spawn.call_args.args[0]
+    assert Path(argv[0]).read_bytes() == PAYLOADS[key]
+    assert argv[1:] == _flags(server)
+    assert spawn.return_value.terminate.call_count == 2
+    notes = [r for r in caplog.records if "python3" in r.getMessage()]
+    assert len(notes) == 1
+    assert notes[0].levelno == logging.INFO
+    assert "directly" in notes[0].getMessage()
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_port_probe_keeps_so_reuseaddr_on_linux(tmp_path, monkeypatch, busy):
+    import socket
+    from lib import torrserver_linux as linux
+
+    options = []
+
+    class Probe:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def setsockopt(self, *args):
+            options.append(args)
+
+        def bind(self, address):
+            assert address == ("127.0.0.1", 5665)
+            if busy:
+                raise OSError("in use")
+
+    monkeypatch.setattr(socket, "SO_EXCLUSIVEADDRUSE", -5, raising=False)
+    monkeypatch.setattr(socket, "socket", lambda *a: Probe())
+    server = linux.LinuxTorrServer(5665, str(tmp_path), str(tmp_path / "log"),
+                                   platform_key="linux_arm64")
+
+    assert server._port_occupied() is busy
+    assert options == [(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)]

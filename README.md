@@ -40,7 +40,7 @@
     - Select `Install from zip file`. (Ensure "Unknown Sources" is enabled).
     - Locate and select the downloaded file.
     
-**NOTE**: On Android (arm and arm64) and Linux x86-64 JackTorr can run a built-in [TorrServer](https://github.com/YouROK/TorrServer), so no separate install is needed (see [Server Setup](#-server-setup)). Other platforms need an external server configured in the addon settings.
+**NOTE**: On Android (arm and arm64), Linux (x86-64, arm64 and armv7) and Windows (x64 and x86) JackTorr can run a built-in [TorrServer](https://github.com/YouROK/TorrServer), so no separate install is needed (see [Server Setup](#-server-setup)). Other platforms need an external server configured in the addon settings.
 
 ### Search Menu Settings
 
@@ -48,7 +48,7 @@ The main menu **Rutor search** and **Torznab search** entries are hidden by defa
 
 Server-side search can be enabled from the addon's **Advanced** category: turn on **Apply settings to TorrServer**, then enable **Enable RutorSearch** and **Enable Torznab Search**. Applying settings keeps every other TorrServer option (including Torznab indexer URLs and keys) and only writes the addon-managed fields. A Kodi restart is needed once after updating the addon so the settings-sync service picks the change up.
 
-**Rutor search and 32-bit Android**: the built-in TorrServer on Android runs inside Kodi, and TorrServer's Rutor database needs about 550 MB of RAM (about 350 MB of address space), which exhausts a 32-bit Kodi and later causes `MemoryError` or crashes. So JackTorr never turns Rutor search on for a built-in server it started on 32-bit Kodi (`android_arm`, including 32-bit Kodi on an arm64 device), even if **Enable RutorSearch** is on; your stored setting is not changed. Android arm64 and Linux x86-64, and an external or reused server, get your value unchanged. If the server had already loaded the Rutor database, it stays loaded until TorrServer restarts, so restart Kodi for the change to take effect.
+**Rutor search and 32-bit Android**: the built-in TorrServer on Android runs inside Kodi, and TorrServer's Rutor database needs about 550 MB of RAM (about 350 MB of address space), which exhausts a 32-bit Kodi and later causes `MemoryError` or crashes. So JackTorr never turns Rutor search on for a built-in server it started on 32-bit Kodi (`android_arm`, including 32-bit Kodi on an arm64 device), even if **Enable RutorSearch** is on; your stored setting is not changed. Every other platform, and an external or reused server, get your value unchanged. If the server had already loaded the Rutor database, it stays loaded until TorrServer restarts, so restart Kodi for the change to take effect.
 
 When a search returns no results, the addon checks whether the provider is actually enabled on TorrServer: if it is disabled you get a hint to enable it there; otherwise you get a neutral "No results" message.
 
@@ -56,15 +56,15 @@ When a search returns no results, the addon checks whether the provider is actua
 
 ## Server Setup
 
-JackTorr talks to TorrServer over its HTTP API. It can start TorrServer itself on Android arm/arm64 and Linux x86-64.
+JackTorr talks to TorrServer over its HTTP API. It can start TorrServer itself on Android arm/arm64, Linux x86-64/arm64/armv7 and Windows x64/x86.
 
-### 📦 Built-in TorrServer (Android arm/arm64, Linux x86-64)
+### 📦 Built-in TorrServer (Android, Linux, Windows)
 **Use built-in TorrServer** is on by default in the Connection settings. On supported devices JackTorr then starts TorrServer itself and connects to `127.0.0.1` on the configured port; host, SSL, login and password are ignored and greyed out.
 
-- **Built-in TorrServer platform**: `Auto` (default) detects the device. Choose `android_arm`, `android_arm64` or `linux_x64` only if detection picks the wrong one, for example a 32-bit Kodi on an arm64 device needs `android_arm`. Restart Kodi after changing it.
-- **How it runs**: on Android, TorrServer runs inside Kodi as a library from [torrserver-embed](https://github.com/Sam-Max/torrserver-embed). On Linux, JackTorr runs the [official MatriX.152 executable](https://github.com/YouROK/TorrServer/releases/tag/MatriX.152) as a separate process, stops only the process it started, and needs `/usr/bin/python3` and an executable filesystem for the addon profile.
-- **Where the server comes from**: the `android_arm`, `android_arm64` and `linux_x64` addon zips include it and work offline. With the plain zip, JackTorr downloads the file for your platform once, refuses it unless its SHA256 matches the hash pinned in the addon, and reuses the saved copy while it still matches. If a bundled file is corrupt, JackTorr refuses to run it instead of downloading a replacement. On Linux the download must finish within 120 seconds; on slow connections use the `linux_x64` zip.
-- **Already running a TorrServer on that port** (for example the TorrServer app, or your own TorrServer on Linux): JackTorr uses it and does not start or stop it.
+- **Built-in TorrServer platform**: `Auto` (default) detects the device. Choose `android_arm`, `android_arm64`, `linux_x64`, `linux_arm64`, `linux_armv7`, `windows_x64` or `windows_x86` only if detection picks the wrong one, for example a 32-bit Kodi on an arm64 Android device needs `android_arm`. On Linux ARM the processor decides (`aarch64` uses `linux_arm64` even with a 32-bit Kodi; older ARM such as armv6 is not supported). On Windows the system decides, so a 32-bit Kodi on 64-bit Windows uses `windows_x64`; Windows on ARM is not supported. Restart Kodi after changing it.
+- **How it runs**: on Android, TorrServer runs inside Kodi as a library from [torrserver-embed](https://github.com/Sam-Max/torrserver-embed). On Linux and Windows, JackTorr runs the [official MatriX.152 executable](https://github.com/YouROK/TorrServer/releases/tag/MatriX.152) as a separate process and stops only the process it started. Linux needs an executable filesystem for the addon profile; with `/usr/bin/python3` TorrServer also stops if Kodi crashes, and without it (LibreELEC, CoreELEC) it is started directly and may keep running after a Kodi crash until the next start reuses it. On Windows it runs without a console window and Windows stops it together with Kodi.
+- **Where the server comes from**: the `android_arm`, `android_arm64`, `linux_x64`, `linux_arm64`, `linux_armv7`, `windows_x64` and `windows_x86` addon zips include it and work offline. With the plain zip, JackTorr downloads the file for your platform once, refuses it unless its SHA256 matches the hash pinned in the addon, and reuses the saved copy while it still matches. If a bundled file is corrupt, JackTorr refuses to run it instead of downloading a replacement. On Linux and Windows the download must finish within 120 seconds; on slow connections use the zip for your platform.
+- **Already running a TorrServer on that port** (for example the TorrServer app, or your own TorrServer on Linux or Windows): JackTorr uses it and does not start or stop it.
 - **Upgrading with a remote server configured**: if your saved host is not local, a login/password or SSL is set, or the device is not supported, JackTorr switches the built-in server off once, so your setup keeps working.
 - **Allow access from other devices (LAN)**: off by default, so the built-in server listens on `127.0.0.1` only. When on, it listens on all interfaces and other devices can use it at `http://<device-ip>:<port>`. The built-in server has no password, so anyone on your network can use it. JackTorr itself still connects through `127.0.0.1`; changing the option restarts the built-in server.
 - **Using an external server instead**: turn **Use built-in TorrServer** off and fill in the host.

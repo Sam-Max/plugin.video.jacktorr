@@ -2,6 +2,15 @@
 
 All notable changes to JackTorr are documented in this file.
 
+## Unreleased
+
+### Added
+- Built-in TorrServer on Linux ARM (arm64 and armv7, such as Raspberry Pi) and Windows (x64 and x86), on by default for new installs. Upgrades keep their current server.
+- New `linux_arm64`, `linux_armv7`, `windows_x64` and `windows_x86` zips with TorrServer included, for offline installation.
+
+### Changed
+- On Linux without `/usr/bin/python3` (LibreELEC, CoreELEC), the built-in TorrServer is started directly instead of failing to start.
+
 ## 1.4.0
 
 ### Added

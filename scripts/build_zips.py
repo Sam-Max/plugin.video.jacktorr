@@ -34,7 +34,9 @@ def is_excluded(rel, out_dir, root):
         return True
     if any(fnmatch.fnmatch(p, pat) for p in parts for pat in EXCLUDE_PATTERNS):
         return True
-    if parts[:2] == ("resources", "bin") and (rel.suffix == ".so" or parts[2:3] == ("linux_x64",)):
+    # Binaries are added per platform zip from --bin-dir only; local copies
+    # under resources/bin never ship.
+    if parts[:2] == ("resources", "bin"):
         return True
     full = (root / rel).resolve()
     return full == out_dir or out_dir in full.parents
